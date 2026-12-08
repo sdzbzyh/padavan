@@ -146,3 +146,23 @@ sh yk-l1-preflight.sh
 当前远程入口已确认为 LAN 下游 PC，PC 使用上游 DHCP。
 无线关联及 DHCP 穿透失败都会导致远程入口失联，没有独立救援通道；自动回滚尚未实现/验证。
 因此本轮不提供只靠裸 mtd 写入的自动安装器，不能把预检脚本误认为迁移安装脚本。
+
+## 首次构建与实际产物校验结果
+
+构建 `48023779347` 已成功；另一次检查 `48028440739` 在 GitHub runner 上直接下载实际镜像，
+通过结构/CRC/SquashFS 检查，并从解压的 `lib/libshared.so` 确认 SSID、PSK、BSSID 和管理 IP 字符串存在。
+本工作区访问附件重定向的 Azure blob/日志域名失败，故没有在本地下载或重验二进制；
+验证结果通过 GitHub Checks API 的 notice 取回，详见 `docs/yk-l1/image-inspection.json`。
+
+- 镜像：6,893,737 字节。
+- SHA256：`d673575f9e902401d9cd19aa3b0195d0f6a54dcd9f4a1d1f1205375d4fda7529`。
+- 内核/根文件系统边界：1,152,416；SquashFS bytes_used：5,741,321。
+- load：`0x80000000`，entry：`0x8029d230`。
+- 检查包（不是 sysupgrade 安装包）：
+  https://github.com/sdzbzyh/padavan/actions/runs/48028440739/artifacts/16153272000
+- 包含 `.trx`、清单、SHA256SUMS、只读预检和说明；含无线密码，保留 1 天。
+
+尚未验证启动器兼容、首次启动 NVRAM/Storage 初始化、DHCP 穿透和公网 IPv6。
+尤其 OpenWrt 的 `u-boot-env` 与 Padavan 的 `Config` 占用同一物理区域，
+在确认当前启动环境前不能为了初始化 Padavan 而擦除该区域。
+需先导出启动器、环境和 Factory 并传到下游 PC 保存；备份本身不会提供远程自动回滚。
