@@ -189,3 +189,22 @@ Padavan 产物没有 OpenWrt metadata；普通 `sysupgrade -T` 预期会拒绝�
 下一项只读现场检查：在镜像已传到 `/tmp` 的条件下核对 SHA256，执行 `sysupgrade -T`（不使用 `-F`），
 并读取 `/lib/upgrade/platform.sh` 和 `/lib/upgrade/common.sh`。此阶段不写 Flash。
 完整当前 OpenWrt firmware 尚未导出；三个启动区备份不是可独立恢复完整 OpenWrt 的备份，也不提供远程回滚。
+
+## 一次性迁移工具已打包（实验性，未实机运行）
+
+用户提供的目标机 `platform.sh`、`default_do_upgrade`、`get_image` 与已审阅流程一致。
+新增脚本对 platform 文件和两个函数（去除空白后）做哈希 pin；不符合则停止，不会自动放宽。
+迁移 payload 使用原已检验镜像 + FF 填充至原 OpenWrt firmware 分区大小，清除未来 Storage 的旧 overlay 数据。
+不写 firmware 区以外的 Bootloader、Config、Factory。
+
+打包任务 `48038716810` 成功。附件：
+https://github.com/sdzbzyh/padavan/actions/runs/48038716810/artifacts/16157906679
+
+- `yk-l1-one-time-migration-EXPERIMENTAL`，附件约 6.86 MB，解压 payload 为 33,226,752 字节。
+- payload SHA256：`1e508d9f3267ec6b16ea51d4fc53d8d27d7d5c079cbbea1b1ee5da4a030c18e4`。
+- manifest：`docs/yk-l1/migration-inspection.json`。
+- 包含可执行迁移逻辑，但不是 LuCI/普通 sysupgrade 文件；使用方法见 `docs/yk-l1-migration.md`。
+- `--backup` 只读 Flash 并写入 /tmp；默认/`--check` 不刷写。
+- `--flash` 必须显式声明备份已离机及接受无远程回滚，然后复核设备/镜像条件并调用 OpenWrt RAM 升级。
+- 17 项宿主机测试通过，shell 语法检查通过，Actions 对实际镜像再次校验并成功生成包。
+  尚未在设备上执行，不能声称启动、DHCP、IPv6、恢复或刷写流程已实测。
