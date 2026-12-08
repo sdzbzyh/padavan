@@ -113,3 +113,36 @@ git diff --check
 扩展名本身不说明它是 Broadcom TRX，也不说明 OpenWrt sysupgrade 支持它。
 仍需校验真实产物头、引导兼容性、Config/Storage 初始化及重启后的远程管理入口。
 目前不提供强制 sysupgrade、裸 mtd 写入或引导环境修改命令。
+
+## 已启动的远程构建与校验工具
+
+当前分支已增加 `workflow_dispatch` 参数 `bake_ykl1_uplink`。仅显式启用时，
+`youku/yk-l1-bridge` 构建才会从固定的已上传提交提取无线配置，生成本地忽略头文件；
+不打印凭据、不导入备份中的其他文件。启用后镜像仍含明文可提取的无线密码，artifact 仅保留 1 天，
+这不是加密或访问控制，不能转发镜像。普通构建不会自动导入参数。
+
+```sh
+gh workflow run build.yml --ref arena/51f9b679-padavan \
+  -f boards=youku/yk-l1-bridge -f bake_ykl1_uplink=true
+```
+
+2026-12-08 已触发运行 `48023779347`，地址：
+https://github.com/sdzbzyh/padavan/actions/runs/48023779347
+记录时仍在交叉工具链构建阶段，不代表已有成功产物。
+
+新增 `tools/yk_l1_image.py IMAGE --manifest manifest.json`：
+校验镜像长度、uImage 头 CRC、payload CRC、YK-L1 型号、Linux/MIPS/LZMA 标志、
+内核/根文件系统边界与 SquashFS 范围。清单明确标记尚未实机测试且不是受支持的 OpenWrt sysupgrade 包。
+
+新增 `tools/yk-l1-preflight.sh`：在目标 OpenWrt 上核对板型和已知分区大小/擦除块，
+可额外核对镜像 SHA256 和长度。只读、不刷写、不擦除、不重启、不修改引导环境；
+检查通过不代表已验证偏移或允许远程刷写。用法：
+
+```sh
+sh yk-l1-preflight.sh
+# 可选：sh yk-l1-preflight.sh /tmp/IMAGE.trx EXPECTED_SHA256
+```
+
+当前远程入口已确认为 LAN 下游 PC，PC 使用上游 DHCP。
+无线关联及 DHCP 穿透失败都会导致远程入口失联，没有独立救援通道；自动回滚尚未实现/验证。
+因此本轮不提供只靠裸 mtd 写入的自动安装器，不能把预检脚本误认为迁移安装脚本。
