@@ -1,0 +1,220 @@
+root@OP283826:~# ubus call system board
+{
+        "kernel": "5.4.238",
+        "hostname": "OP283826",
+        "system": "MediaTek MT7620A ver:2 eco:6",
+        "model": "Youku YK-L1",
+        "board_name": "youku,yk-l1",
+        "release": {
+                "distribution": "OpenWrt",
+                "version": "21.02.7",
+                "revision": "r16847-f8282da11e",
+                "target": "ramips/mt7620",
+                "description": "OpenWrt 21.02.7 r16847-f8282da11e"
+        }
+}
+root@OP283826:~# cat /etc/config/network
+
+config interface 'loopback'
+        option proto 'static'
+        option ipaddr '127.0.0.1'
+        option netmask '255.0.0.0'
+        option device 'lo'
+
+config globals 'globals'
+        option ula_prefix 'fd30:a8b6:3bd2::/48'
+
+config interface 'lan'
+        option proto 'static'
+        option ipaddr '192.168.6.2'
+        option netmask '255.255.255.0'
+        option gateway '192.168.6.1'
+        list dns '192.168.6.1'
+        option device 'br-lan'
+
+config switch
+        option name 'switch0'
+        option reset '1'
+        option enable_vlan '1'
+
+config switch_vlan
+        option device 'switch0'
+        option vlan '1'
+        option ports '0 1 6t'
+
+config switch_vlan
+        option device 'switch0'
+        option vlan '2'
+        option ports '4 6t'
+
+config interface 'wwan'
+        option proto 'dhcp'
+
+config interface 'WWAN6'
+        option proto 'dhcpv6'
+        option reqaddress 'try'
+        option reqprefix 'auto'
+        option device '@wwan'
+
+config interface 'Relay_bridge'
+        option proto 'relay'
+        option ipaddr '192.168.6.2'
+        list network 'lan'
+        list network 'wwan'
+
+config device
+        option name 'br-lan'
+        option type 'bridge'
+        list ports 'eth0.1'
+
+root@OP283826:~# cat /etc/config/wireless
+
+config wifi-device 'radio0'
+        option type 'mac80211'
+        option path 'platform/10180000.wmac'
+        option band '2g'
+        option channel '3'
+        option htmode 'HT20'
+        option noscan '1'
+
+config wifi-iface 'wifinet1'
+        option device 'radio0'
+        option mode 'sta'
+        option network 'wwan'
+        option ssid '橙汁社区服务'
+        option bssid '5C:87:D8:C3:1C:05'
+        option encryption 'psk2'
+        option key 'C8888888'
+root@OP283826:~# cat /etc/config/dhcp
+
+config dnsmasq
+        option domainneeded '1'
+        option boguspriv '1'
+        option filterwin2k '0'
+        option localise_queries '1'
+        option rebind_protection '1'
+        option rebind_localhost '1'
+        option local '/lan/'
+        option domain 'lan'
+        option expandhosts '1'
+        option nonegcache '0'
+        option cachesize '1000'
+        option authoritative '1'
+        option readethers '1'
+        option leasefile '/tmp/dhcp.leases'
+        option resolvfile '/tmp/resolv.conf.d/resolv.conf.auto'
+        option nonwildcard '1'
+        option localservice '1'
+        option ednspacket_max '1232'
+
+config dhcp 'lan'
+        option interface 'lan'
+        option ignore '1'
+        option dhcpv6 'relay'
+        option ra 'relay'
+        option ndp 'relay'
+
+config dhcp 'wan6'
+        option interface 'WWAN6'
+        option dhcpv6 'relay'
+        option ra 'relay'
+        option ndp 'relay'
+        option master '1'
+
+config odhcpd 'odhcpd'
+        option maindhcp '1'
+        option leasefile '/tmp/odhcpd.leases'
+        option leasetrigger '/usr/sbin/odhcpd-update'
+        option loglevel '4'
+        option piodir '/tmp/odhcpd-piodir'
+        option hostsdir '/tmp/hosts'
+
+root@OP283826:~# cat /etc/config/firewall
+
+config defaults
+        option syn_flood '1'
+        option input 'ACCEPT'
+        option output 'ACCEPT'
+        option forward 'ACCEPT'
+        option flow_offloading '1'
+        option flow_offloading_hw '1'
+
+config zone
+        option name 'lan'
+        option input 'ACCEPT'
+        option output 'ACCEPT'
+        option forward 'ACCEPT'
+        list network 'lan'
+        list network 'wwan'
+        list network 'WWAN6'
+        list network 'Relay_bridge'
+
+config include
+        option path '/etc/firewall.user'
+
+
+root@OP283826:~# ip addr show
+1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN qlen 1000
+    link/loopback 00:00:00:00:00:00 brd 00:00:00:00:00:00
+    inet 127.0.0.1/8 scope host lo
+       valid_lft forever preferred_lft forever
+    inet6 ::1/128 scope host 
+       valid_lft forever preferred_lft forever
+2: eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc fq_codel state UNKNOWN qlen 1000
+    link/ether 54:36:9b:11:d4:41 brd ff:ff:ff:ff:ff:ff
+    inet6 fe80::5636:9bff:fe11:d441/64 scope link 
+       valid_lft forever preferred_lft forever
+5: br-lan: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP qlen 1000
+    link/ether 54:36:9b:11:d4:41 brd ff:ff:ff:ff:ff:ff
+    inet 192.168.6.2/24 brd 192.168.6.255 scope global br-lan
+       valid_lft forever preferred_lft forever
+    inet6 fe80::5636:9bff:fe11:d441/64 scope link 
+       valid_lft forever preferred_lft forever
+6: eth0.1@eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue master br-lan state UP qlen 1000
+    link/ether 54:36:9b:11:d4:41 brd ff:ff:ff:ff:ff:ff
+25: wlan0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc mq state UP qlen 1000
+    link/ether 54:36:9b:11:d4:42 brd ff:ff:ff:ff:ff:ff
+    inet 192.168.6.140/24 brd 192.168.6.255 scope global wlan0
+       valid_lft forever preferred_lft forever
+    inet6 2409:8a3c:1560:d960:5636:9bff:fe11:d442/64 scope global dynamic noprefixroute 
+       valid_lft 5124sec preferred_lft 2424sec
+    inet6 fe80::5636:9bff:fe11:d442/64 scope link 
+       valid_lft forever preferred_lft forever
+root@OP283826:~# ip route show
+default via 192.168.6.1 dev wlan0  src 192.168.6.140 
+192.168.6.0/24 dev br-lan scope link  src 192.168.6.2 
+192.168.6.0/24 dev wlan0 scope link  src 192.168.6.140 
+root@OP283826:~# ip -6 route show
+default from 2409:8a3c:1560:d960::/64 via fe80::5e87:d8ff:fec3:1c04 dev wlan0  metric 512 
+2409:8a3c:1560:d960::/60 from 2409:8a3c:1560:d960::/64 via fe80::5e87:d8ff:fec3:1c04 dev wlan0  metric 512 
+2409:8a3c:1560:d960::1 dev wlan0  metric 1024 
+2409:8a3c:1560:d960:f0c:c1b1:4ff1:6ce2 dev br-lan  metric 1024 
+2409:8a3c:1560:d960:be24:11ff:fe42:3f00 dev br-lan  metric 1024 
+2409:8a3c:1560:d960:e0c0:79d7:bb5b:49b3 dev br-lan  metric 1024 
+2409:8a3c:1560:d960::/64 dev wlan0  metric 256 
+unreachable 2409:8a3c:1560:d960::/64 dev lo  metric 2147483647 
+2409:8a3c:1564:b470:254d:41bd:f26c:495b dev br-lan  metric 1024 
+2409:8a3c:1564:b470:8194:bdce:9874:8dab dev br-lan  metric 1024 
+2409:8a3c:1564:b470:be24:11ff:fe42:3f00 dev br-lan  metric 1024 
+unreachable fd30:a8b6:3bd2::/48 dev lo  metric 2147483647 
+fe80::/64 dev eth0  metric 256 
+fe80::/64 dev br-lan  metric 256 
+fe80::/64 dev wlan0  metric 256 
+anycast 2409:8a3c:1560:d960:: dev wlan0  metric 0 
+anycast fe80:: dev eth0  metric 0 
+anycast fe80:: dev br-lan  metric 0 
+anycast fe80:: dev wlan0  metric 0 
+multicast ff00::/8 dev eth0  metric 256 
+multicast ff00::/8 dev br-lan  metric 256 
+multicast ff00::/8 dev wlan0  metric 256 
+root@OP283826:~# iw dev
+phy#0
+        Interface wlan0
+                ifindex 25
+                wdev 0x14
+                addr 54:36:9b:11:d4:42
+                ssid \xe6\xa9\x99\xe6\xb1\x81\xe7\xa4\xbe\xe5\x8c\xba\xe6\x9c\x8d\xe5\x8a\xa1
+                type managed
+                channel 3 (2422 MHz), width: 40 MHz, center1: 2432 MHz
+                txpower 20.00 dBm
+root@OP283826:~# 
