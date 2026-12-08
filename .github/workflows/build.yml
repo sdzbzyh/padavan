@@ -14,6 +14,21 @@ on:
         description: 'Optional config overrides, one CONFIG_* line per line (appended to the board template)'
         required: false
         type: string
+      migration_package:
+        description: 'Also package the inspected one-device experimental migration tool'
+        required: false
+        type: boolean
+        default: false
+      inspect_run:
+        description: 'Optional successful run ID to inspect/package instead of rebuilding (YK-L1 bridge only)'
+        required: false
+        type: string
+        default: ''
+      bake_ykl1_uplink:
+        description: 'Bake the uploaded YK-L1 uplink into the private image (artifact contains Wi-Fi credentials)'
+        required: false
+        type: boolean
+        default: false
 
 env:
   IMAGE_NAME: padavan-build
@@ -56,7 +71,7 @@ jobs:
   resolve-boards:
     name: Resolve board list
     runs-on: ubuntu-22.04
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && inputs.inspect_run == ''
     outputs:
       boards: ${{ steps.resolve.outputs.boards }}
       config: ${{ steps.resolve.outputs.config }}
@@ -136,7 +151,7 @@ jobs:
   build-image:
     name: Build container image
     runs-on: ubuntu-22.04
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && inputs.inspect_run == ''
     permissions:
       contents: read
       packages: write
@@ -158,7 +173,7 @@ jobs:
   build-toolchain:
     name: Build cross toolchain
     runs-on: ubuntu-22.04
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && inputs.inspect_run == ''
     permissions:
       contents: read
       actions: write
@@ -203,7 +218,7 @@ jobs:
   build-firmware:
     name: Build firmware (${{ matrix.board }})
     runs-on: ubuntu-22.04
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && inputs.inspect_run == ''
     permissions:
       contents: read
       actions: write
@@ -262,6 +277,19 @@ jobs:
           echo "[$(date -u '+%H:%M:%S')] custom config overrides applied:"
           printf '%s\n' "$CUSTOM_CONFIG"
 
+      - name: Inject YK-L1 private uplink
+        if: inputs.bake_ykl1_uplink
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$BOARD" = "youku/yk-l1-bridge" || { echo "Private injection requires the YK-L1 bridge profile"; exit 1; }
+          git fetch --no-tags origin 8dd6155e531c1f2a81d90b1e4708e63c0b94461f
+          backup="$RUNNER_TEMP/yk-l1-backup.tar.gz"
+          trap 'rm -f "$backup"' EXIT
+          git show FETCH_HEAD:yk-l1/backup-OP283826-2026-12-08.tar.gz > "$backup"
+          python3 tools/yk_l1_private.py "$backup"
+          echo "Private uplink injected. Resulting image contains credentials; do not redistribute."
+
       - name: Download source tarballs (strongswan)
         working-directory: trunk
         run: |
@@ -308,5 +336,74 @@ jobs:
         with:
           name: firmware-${{ env.SLUG }}
           path: trunk/images/*
-          retention-days: 30
+          retention-days: ${{ inputs.bake_ykl1_uplink && 1 || 30 }}
+          if-no-files-found: error
+
+  inspect-ykl1:
+    name: Inspect existing YK-L1 private firmware
+    if: github.event_name == 'workflow_dispatch' && inputs.inspect_run != ''
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Validate source run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ inputs.inspect_run }}
+          BOARD: ${{ inputs.boards }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_RUN" =~ ^[0-9]+$ ]]
+          test "$BOARD" = youku/yk-l1-bridge
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" > "$RUNNER_TEMP/source-run.json"
+          python3 - <<'PYCODE'
+          import json, os
+          from pathlib import Path
+          run = json.loads((Path(os.environ['RUNNER_TEMP']) / 'source-run.json').read_text())
+          assert run['conclusion'] == 'success'
+          assert run['head_repository']['full_name'] == os.environ['GITHUB_REPOSITORY']
+          assert run['head_branch'] == os.environ['GITHUB_REF_NAME']
+          PYCODE
+      - uses: actions/download-artifact@v4
+        with:
+          name: firmware-youku-yk-l1-bridge
+          path: inspected-input
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.inspect_run }}
+      - name: Inspect image and create non-installing review bundle
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y squashfs-tools
+          python3 -m unittest discover -s tests -v
+          backup="$RUNNER_TEMP/yk-l1-backup.tar.gz"
+          trap 'rm -f "$backup"' EXIT
+          git show 8dd6155e5:yk-l1/backup-OP283826-2026-12-08.tar.gz > "$backup"
+          mapfile -t images < <(find inspected-input -type f -name '*.trx')
+          test "${#images[@]}" = 1
+          python3 tools/yk_l1_inspect_bundle.py "${images[0]}" "$backup" "$RUNNER_TEMP/yk-l1-inspected-private"
+      - name: Package one-time migration tool
+        if: inputs.migration_package
+        run: |
+          set -euo pipefail
+          mapfile -t images < <(find inspected-input -type f -name '*.trx')
+          test "${#images[@]}" = 1
+          sh -n tools/yk-l1-migrate.sh
+          python3 tools/yk_l1_migration_bundle.py "${images[0]}" "$RUNNER_TEMP/yk-l1-one-time-migration"
+      - uses: actions/upload-artifact@v4
+        if: inputs.migration_package
+        with:
+          name: yk-l1-one-time-migration-EXPERIMENTAL
+          path: ${{ runner.temp }}/yk-l1-one-time-migration.tar.gz
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yk-l1-inspected-private-NOT-sysupgrade
+          path: ${{ runner.temp }}/yk-l1-inspected-private.tar.gz
+          retention-days: 1
           if-no-files-found: error

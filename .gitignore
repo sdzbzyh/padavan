@@ -24,3 +24,9 @@ trunk/user/miniupnpd/miniupnpd-2.3.10/config.mk
 # OS files
 .DS_Store
 Thumbs.db
+# Local-only uplink credentials baked into a private YK-L1 image
+trunk/configs/boards/YOUKU/YK-L1/bridge-private.h
+
+# Host-side profile test/import caches
+tests/__pycache__/
+tools/__pycache__/
