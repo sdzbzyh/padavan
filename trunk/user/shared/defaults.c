@@ -23,6 +23,15 @@
 #define STR1(x) #x
 #define STR(x) STR1(x)
 
+#if defined(USE_YKL1_BRIDGE) && !defined(BOARD_YKL1)
+#error YK-L1 bridge defaults require the YK-L1 board
+#endif
+#ifndef YKL1_UPLINK_SSID
+#define YKL1_UPLINK_SSID ""
+#define YKL1_UPLINK_PSK ""
+#define YKL1_UPLINK_BSSID ""
+#endif
+
 struct nvram_pair router_defaults[] = {
 	/* Restore defaults */
 	{ "restore_defaults", "0" },		/* Set to 0 to not restore defaults on boot */
@@ -49,13 +58,37 @@ struct nvram_pair router_defaults[] = {
 	{ "lan_hwaddr", "" },			/* LAN interface MAC address */
 
 	/* LAN TCP/IP parameters */
+#if defined(USE_YKL1_BRIDGE)
+	{ "lan_proto_x", "0" },
+#else
 	{ "lan_proto_x", "1" },			/* DHCP client [static|dhcp] in AP mode */
+#endif
 	{ "lan_dhcpd_x", "0" },			/* DHCP server in AP mode */
+#if defined(USE_YKL1_BRIDGE)
+	{ "lan_ipaddr", "192.168.6.2" },
+#else
 	{ "lan_ipaddr", DEF_LAN_ADDR },		/* LAN IP address */
+#endif
+#if defined(USE_YKL1_BRIDGE)
+	{ "lan_netmask", "255.255.255.0" },
+#else
 	{ "lan_netmask", DEF_LAN_MASK },	/* LAN netmask */
+#endif
+#if defined(USE_YKL1_BRIDGE)
+	{ "lan_gateway", "192.168.6.1" },
+#else
 	{ "lan_gateway", DEF_LAN_ADDR },	/* LAN gateway */
+#endif
+#if defined(USE_YKL1_BRIDGE)
+	{ "lan_dns_x", "0" },
+#else
 	{ "lan_dns_x", "1" },			/* LAN DNS [static|dhcp] */
+#endif
+#if defined(USE_YKL1_BRIDGE)
+	{ "lan_dns1", "192.168.6.1" },
+#else
 	{ "lan_dns1", "" },			/* LAN DNS1 */
+#endif
 	{ "lan_dns2", "" },			/* LAN DNS2 */
 	{ "lan_domain", "" },			/* LAN domain name */
 	{ "lan_stp", "1" },			/* LAN spanning tree protocol */
@@ -84,7 +117,11 @@ struct nvram_pair router_defaults[] = {
 	{ "wan_auth_user", "" },
 	{ "wan_auth_pass", "" },
 	{ "wan_auth_host", "10.0.0.1" },
+#if defined(USE_YKL1_BRIDGE)
+	{ "wan_route_x", "IP_Bridged" },
+#else
 	{ "wan_route_x", "IP_Routed" },
+#endif
 	{ "wan_src_phy", "0" },
 	{ "wan_stb_x", "0" },
 	{ "wan_stb_iso", "1" },
@@ -254,6 +291,7 @@ struct nvram_pair router_defaults[] = {
 #endif
 
 	// ApCli 5GHz
+	{ "wl_sta_bssid", "" },
 	{ "wl_sta_ssid", "" },
 	{ "wl_sta_auth_mode", "open" },
 	{ "wl_sta_wpa_mode", "2" },
@@ -269,7 +307,11 @@ struct nvram_pair router_defaults[] = {
 	{ "rt_ssid", DEF_WLAN_2G_SSID },
 	{ "rt_gmode", "3" },			/* n Only */
 	{ "rt_mcs_mode", "0" },
+#if defined(USE_YKL1_BRIDGE)
+	{ "rt_channel", "3" },
+#else
 	{ "rt_channel", "0" },			/* Channel number */
+#endif
 	{ "rt_bcn", "100" },
 	{ "rt_dtim", "1" },
 	{ "rt_gmode_protection", "auto" },
@@ -280,16 +322,28 @@ struct nvram_pair router_defaults[] = {
 	{ "rt_macmode", "disabled" },
 	{ "rt_mrate", "2" },
 	{ "rt_mode", "ap" },
+#if defined(USE_YKL1_BRIDGE)
+	{ "rt_HT_BW", "0" },
+#else
 	{ "rt_HT_BW", "1" },
+#endif
 	{ "rt_HT_EXTCHA", "1" },
 	{ "rt_HT_OpMode", "0" },
 	{ "rt_wme", "1" },
 	{ "rt_wme_no_ack", "off" },
+#if defined(USE_YKL1_BRIDGE)
+	{ "rt_IgmpSnEnable", "0" },
+#else
 	{ "rt_IgmpSnEnable", "1" },
+#endif
 	{ "rt_TxPower", "100" },
 	{ "rt_TxBurst", "1" },
 	{ "rt_PktAggregate", "1" },
+#if defined(USE_YKL1_BRIDGE)
+	{ "rt_APSDCapable", "0" },
+#else
 	{ "rt_APSDCapable", "1" },
+#endif
 	{ "rt_auth_mode", "psk" },
 	{ "rt_crypto", "aes" },
 	{ "rt_wpa_psk", DEF_WLAN_2G_PSK },
@@ -305,7 +359,11 @@ struct nvram_pair router_defaults[] = {
 	{ "rt_radius_key", "" },
 	{ "rt_radio_x", "1" },
 	{ "rt_ssid2", DEF_WLAN_2G_SSID },
+#if defined(USE_YKL1_BRIDGE)
+	{ "rt_mode_x", "3" },
+#else
 	{ "rt_mode_x", "0" },		/* 2.4GHz Wireless Bridge Mode */
+#endif
 	{ "rt_wdsapply_x", "0" },
 	{ "rt_wdsnum_x", "0" },
 	{ "rt_wep_x", "0" },
@@ -357,11 +415,28 @@ struct nvram_pair router_defaults[] = {
 #endif
 
 	// ApCli 2.4GHz
+#if defined(USE_YKL1_BRIDGE)
+	{ "rt_sta_bssid", YKL1_UPLINK_BSSID },
+#else
+	{ "rt_sta_bssid", "" },
+#endif
+#if defined(USE_YKL1_BRIDGE)
+	{ "rt_sta_ssid", YKL1_UPLINK_SSID },
+#else
 	{ "rt_sta_ssid", "" },
+#endif
+#if defined(USE_YKL1_BRIDGE)
+	{ "rt_sta_auth_mode", "psk" },
+#else
 	{ "rt_sta_auth_mode", "open" },
+#endif
 	{ "rt_sta_wpa_mode", "2" },
 	{ "rt_sta_crypto", "aes" },
+#if defined(USE_YKL1_BRIDGE)
+	{ "rt_sta_wpa_psk", YKL1_UPLINK_PSK },
+#else
 	{ "rt_sta_wpa_psk", "" },
+#endif
 	{ "rt_sta_wisp", "0" },
 	{ "rt_sta_auto", "0" },
 #endif
@@ -436,13 +511,25 @@ struct nvram_pair router_defaults[] = {
 	{ "ip6_lan_auto", "0" },
 	{ "ip6_lan_addr", "" },
 	{ "ip6_lan_size", "64" },
+#if defined(USE_YKL1_BRIDGE)
+	{ "ip6_lan_radv", "0" },
+#else
 	{ "ip6_lan_radv", "1" },
+#endif
+#if defined(USE_YKL1_BRIDGE)
+	{ "ip6_lan_dhcp", "0" },
+#else
 	{ "ip6_lan_dhcp", "1" },
+#endif
 	{ "ip6_lan_sflt", "1800" },
 	{ "ip6_lan_sfps", "4096" }, // 0x1000
 	{ "ip6_lan_sfpe", "4352" }, // 0x1100
 
+#if defined(USE_YKL1_BRIDGE)
+	{ "upnp_enable_x", "0" },
+#else
 	{ "upnp_enable_x", "1" },
+#endif
 	{ "upnp_proto", "0" },
 	{ "upnp_secure", "1" },
 	{ "upnp_clean_min", "10" },
