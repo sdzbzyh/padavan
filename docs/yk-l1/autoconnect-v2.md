@@ -43,3 +43,21 @@ still pending; successful build alone does not establish these properties.
 Use a Padavan upgrade image for the currently installed Padavan, not the old
 OpenWrt migration script or raw mtd writes. The build artifact contains credentials
 and must not be redistributed. Keep a working old image/config as rollback.
+
+## Built image
+
+- Source commit: e629f32ef830cfe79abbdd99daf400379748d4cb
+- Successful build: https://github.com/sdzbzyh/padavan/actions/runs/48209034449
+- Firmware artifact: firmware-youku-yk-l1-bridge (16239314202)
+- Independent cloud inspection: https://github.com/sdzbzyh/padavan/actions/runs/48212185408
+- Image size: 6,894,049 bytes
+- SHA256: acdeb735bc50ab1cf0a6a73a635575a44156f68756fc628e4ff73ecafba2b8e8
+- Header/payload CRC, YK-L1 product, SquashFS boundary/size and baked uplink/
+  management-address presence checks passed. Hardware tested: false.
+
+Download the original firmware artifact, extract its .trx, and verify the image
+hash (not the ZIP hash). Upgrade from Padavan Web UI retaining settings, without
+factory reset. Existing-NVRAM profile migration enables auto-connect on startup.
+Do not use the historical OpenWrt migration package on Padavan.
+The inspection bundle contains historical generic NOT-sysupgrade warnings;
+these refer to OpenWrt cross-firmware migration, not a Padavan Web UI upgrade.
