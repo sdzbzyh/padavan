@@ -153,9 +153,9 @@ static void migrate(void) {
 int main(void) {
  migrate();
  assert(values[0]==3 && values[1]==0 && values[2]==0 && values[3]==0);
- assert(values[4]==0 && values[5]==1 && values[6]==4 && values[7]==2);
- migrate(); assert(values[5]==1);
- values[5]=0; migrate(); assert(values[5]==0); /* respect later manual change */
+ assert(values[4]==0 && values[5]==0 && values[6]==4 && values[7]==2);
+ migrate(); assert(values[5]==0);
+ values[5]=1; migrate(); assert(values[5]==1); /* respect later manual change */
  return 0;
 }
 '''.replace('BLOCK', block)
@@ -164,3 +164,37 @@ int main(void) {
             src.write_text(program)
             subprocess.run(['cc', '-Wall', '-Wextra', '-Werror', str(src), '-o', str(binary)], check=True)
             subprocess.run([str(binary)], check=True)
+
+    def test_stable_runtime_gate_ignores_inherited_auto(self):
+        source = (ROOT / 'trunk/user/rc/net_wifi.c').read_text()
+        function = source.split('int\nget_apcli_sta_auto(', 1)[1].split('\nchar *', 1)[0]
+        program = '''
+#include <assert.h>
+static int stored;
+int nvram_wlan_get_int(int band, const char *key) {(void)band;(void)key;return stored;}
+int get_apcli_sta_auto(''' + function + '''
+int main(void) {
+ stored=0; assert(get_apcli_sta_auto(0)==0);
+ stored=1; assert(get_apcli_sta_auto(0)==EXPECTED);
+ return 0;
+}
+'''
+        for flags, expected in [([], 1), (['USE_YKL1_BRIDGE'], 0),
+                                (['USE_YKL1_BRIDGE', 'USE_YKL1_AUTOCONNECT_EXPERIMENTAL'], 1)]:
+            with self.subTest(flags=flags), tempfile.TemporaryDirectory() as tmp:
+                src, binary = Path(tmp) / 'gate.c', Path(tmp) / 'gate'
+                src.write_text(program)
+                subprocess.run(['cc', '-Wall', '-Wextra', '-Werror', *['-D'+f for f in flags],
+                                '-DEXPECTED='+str(expected), str(src), '-o', str(binary)], check=True)
+                subprocess.run([str(binary)], check=True)
+
+    def test_directed_scan_and_full_table_guard(self):
+        source = DRIVER.read_text()
+        scan = source.split('BOOLEAN ApCliAutoConnectStart(', 1)[1].split('BOOLEAN ApCliAutoConnectExec(', 1)[0]
+        self.assertLess(scan.index('if (ApScanRunning(pAd))'), scan.index('ApCliSetIfState'))
+        self.assertIn('Ssid.SsidLength = pApCfg->ApCliTab[ifIndex].CfgSsidLen;', scan)
+        self.assertIn('NdisCopyMemory(Ssid.Ssid, pApCfg->ApCliTab[ifIndex].CfgSsid, Ssid.SsidLength);', scan)
+        self.assertIn('if (pSsidBssTab->BssNr < MAX_LEN_OF_BSS_TABLE)\n\t\tNdisZeroMemory', source)
+        wifi = (ROOT / 'trunk/user/rc/net_wifi.c').read_text()
+        self.assertNotIn('if (nvram_wlan_get_int(0, "sta_auto"))', wifi)
+        self.assertNotIn('if (nvram_wlan_get_int(1, "sta_auto"))', wifi)

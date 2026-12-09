@@ -158,6 +158,12 @@ is_apcli_wisp_rt(void)
 int
 get_apcli_sta_auto(int is_aband)
 {
+#if defined(USE_YKL1_BRIDGE) && !defined(USE_YKL1_AUTOCONNECT_EXPERIMENTAL)
+	/* Stable profile must not inherit the unvalidated scan path from rev2.
+	 * Keep the stored preference intact for an explicitly experimental build. */
+	(void)is_aband;
+	return 0;
+#else
 	int i_sta_auto = 0;
 
 #if defined(USE_RT3352_MII)
@@ -167,6 +173,7 @@ get_apcli_sta_auto(int is_aband)
 		i_sta_auto = nvram_wlan_get_int(is_aband, "sta_auto");
 
 	return i_sta_auto;
+#endif
 }
 
 char *
@@ -637,7 +644,7 @@ start_wifi_apcli_wl(int radio_on)
 	{
 		wif_control(ifname_apcli, 1);
 		br_add_del_if(IFNAME_BR, ifname_apcli, !is_apcli_wisp_wl() || get_ap_mode());
-		if (nvram_wlan_get_int(1, "sta_auto"))
+		if (get_apcli_sta_auto(1))
 			doSystem("iwpriv %s set %s=%d", ifname_apcli, "ApCliAutoConnect", 1);
 	}
 	else
@@ -658,7 +665,7 @@ start_wifi_apcli_rt(int radio_on)
 		wif_control(ifname_apcli, 1);
 #if !defined(USE_RT3352_MII)
 		br_add_del_if(IFNAME_BR, ifname_apcli, !is_apcli_wisp_rt() || get_ap_mode());
-		if (nvram_wlan_get_int(0, "sta_auto"))
+		if (get_apcli_sta_auto(0))
 			doSystem("iwpriv %s set %s=%d", ifname_apcli, "ApCliAutoConnect", 1);
 #endif
 	}

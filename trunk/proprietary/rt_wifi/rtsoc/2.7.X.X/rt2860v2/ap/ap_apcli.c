@@ -2913,11 +2913,22 @@ BOOLEAN ApCliAutoConnectStart(
 	AP_ADMIN_CONFIG *pApCfg = &pAd->ApCfg;
 	NDIS_802_11_SSID Ssid;
 
+	if (ifIndex >= MAX_APCLI_NUM)
+		return FALSE;
+
 #ifdef WSC_AP_SUPPORT
 	if ((pApCfg->ApCliTab[ifIndex].WscControl.WscConfMode != WSC_DISABLE) &&
 	    (pApCfg->ApCliTab[ifIndex].WscControl.bWscTrigger == TRUE))
 		return FALSE;
 #endif /* WSC_AP_SUPPORT */
+
+	/* Do not mark a scan running when ApSiteSurvey would reject it. */
+	if (ApScanRunning(pAd))
+		return FALSE;
+
+	if (pApCfg->ApCliTab[ifIndex].CfgSsidLen == 0 ||
+	    pApCfg->ApCliTab[ifIndex].CfgSsidLen > MAX_LEN_OF_SSID)
+		return FALSE;
 
 	if (pApCfg->ApCliAutoConnectRunning == FALSE)
 	{
@@ -2933,6 +2944,11 @@ BOOLEAN ApCliAutoConnectStart(
 		use site survey function to trigger auto connecting (when pAd->ApCfg.ApAutoConnectRunning == TRUE)
 	*/
 	NdisZeroMemory(&Ssid, sizeof(NDIS_802_11_SSID));
+	/* Directed probes also solicit a response from hidden SSID APs. */
+	Ssid.SsidLength = pApCfg->ApCliTab[ifIndex].CfgSsidLen;
+	NdisCopyMemory(Ssid.Ssid, pApCfg->ApCliTab[ifIndex].CfgSsid, Ssid.SsidLength);
+	DBGPRINT(RT_DEBUG_OFF, ("APCLI auto: scan start if=%u channel=%u ssid_len=%u\n",
+		ifIndex, pAd->CommonCfg.Channel, (UINT)Ssid.SsidLength));
 	ApSiteSurvey(pAd, &Ssid, SCAN_ACTIVE, FALSE);
 
 	return TRUE;
@@ -3056,7 +3072,8 @@ BOOLEAN ApCliAutoConnectExec(
 		}		
 	}
 
-	NdisZeroMemory(&pSsidBssTab->BssEntry[pSsidBssTab->BssNr], sizeof(BSS_ENTRY));
+	if (pSsidBssTab->BssNr < MAX_LEN_OF_BSS_TABLE)
+		NdisZeroMemory(&pSsidBssTab->BssEntry[pSsidBssTab->BssNr], sizeof(BSS_ENTRY));
 	
 	/*
 		Sort by Rssi in the increasing order, and connect to
@@ -3067,7 +3084,8 @@ BOOLEAN ApCliAutoConnectExec(
 	
 	if ((pSsidBssTab->BssNr == 0))
 	{
-		DBGPRINT(RT_DEBUG_TRACE, ("No match entry.\n"));
+		DBGPRINT(RT_DEBUG_OFF, ("APCLI auto: no eligible candidate; preferred_seen=%u channel=%u\n",
+			preferredSeen, pAd->CommonCfg.Channel));
 		pAd->ApCfg.ApCliAutoConnectRunning = FALSE;
 	}
 	else if (pSsidBssTab->BssNr > 0 &&
@@ -3087,6 +3105,10 @@ BOOLEAN ApCliAutoConnectExec(
 			Set_Channel_Proc(pAd, tempBuf);	
 		}
 		
+		DBGPRINT(RT_DEBUG_OFF, ("APCLI auto: select %02x:%02x:%02x:%02x:%02x:%02x channel=%u preferred_seen=%u\n",
+			pBssEntry->Bssid[0], pBssEntry->Bssid[1], pBssEntry->Bssid[2],
+			pBssEntry->Bssid[3], pBssEntry->Bssid[4], pBssEntry->Bssid[5],
+			pBssEntry->Channel, preferredSeen));
 		ApCliSetBssid(pAd, ifIdx, pBssEntry->Bssid);
 	}
 	else 

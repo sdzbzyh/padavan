@@ -458,7 +458,6 @@ nvram_convert_misc_values(void)
 		nvram_set_int("dhcp_enable_x", 0);
 		nvram_set_int("lan_dhcpd_x", 0);
 		nvram_set_int("rt_sta_wisp", 0);
-		nvram_set_int("rt_sta_auto", 1);
 		nvram_set_int("rt_channel", 4);
 		nvram_set_int("ykl1_bridge_rev", 2);
 	}

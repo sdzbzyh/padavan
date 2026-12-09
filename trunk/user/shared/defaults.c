@@ -442,7 +442,7 @@ struct nvram_pair router_defaults[] = {
 	{ "rt_sta_wpa_psk", "" },
 #endif
 	{ "rt_sta_wisp", "0" },
-#if defined(USE_YKL1_BRIDGE)
+#if defined(USE_YKL1_AUTOCONNECT_EXPERIMENTAL)
 	{ "rt_sta_auto", "1" },
 #else
 	{ "rt_sta_auto", "0" },

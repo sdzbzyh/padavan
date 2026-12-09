@@ -43,6 +43,11 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run host regression tests
+        run: python3 -m unittest discover -s tests -v
 
       - name: Validate templates map to board dirs
         run: |
@@ -222,7 +227,7 @@ jobs:
     permissions:
       contents: read
       actions: write
-    needs: [resolve-boards, build-toolchain]
+    needs: [validate, resolve-boards, build-toolchain]
     strategy:
       fail-fast: false
       max-parallel: 4
@@ -330,6 +335,14 @@ jobs:
           for img in "${images[@]}"; do
             echo "- $(basename "$img") \`$(sha256sum "$img" | cut -c1-16)…\`" >> $GITHUB_STEP_SUMMARY
           done
+
+      - name: Record YK-L1 image manifest
+        if: env.BOARD == 'youku/yk-l1-bridge'
+        run: |
+          set -euo pipefail
+          mapfile -t images < <(find trunk/images -maxdepth 1 -type f -name '*.trx')
+          test "${#images[@]}" = 1
+          python3 tools/yk_l1_build_manifest.py "${images[0]}" trunk/.config trunk/images/build-manifest.json
 
       - name: Upload firmware images
         uses: actions/upload-artifact@v4

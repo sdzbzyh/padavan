@@ -74,9 +74,17 @@ class BridgeTests(unittest.TestCase):
         flags = ['BOARD_YKL1=1', 'USE_YKL1_BRIDGE=1', 'BOARD_HAS_2G_RADIO=1', 'USE_IPV6=1']
         values = self.defaults((ROOT / 'trunk/user/shared/defaults.c').read_text(), flags)
         for k, v in dict(sw_mode='3', wan_nat_x='0', dhcp_enable_x='0', lan_ipaddr='192.168.6.2', lan_proto_x='0', wan_route_x='IP_Bridged',
-                         rt_mode_x='3', rt_HT_BW='0', rt_channel='4', rt_sta_auto='1', rt_sta_wisp='0',
+                         rt_mode_x='3', rt_HT_BW='0', rt_channel='4', rt_sta_auto='0', rt_sta_wisp='0',
                          lan_dhcpd_x='0', ip6_lan_radv='0', ip6_lan_dhcp='0', rt_guest_enable='0').items():
             self.assertEqual(values[k], '"' + v + '"', k)
+
+    def test_experimental_defaults_are_explicit(self):
+        flags = ['BOARD_YKL1=1', 'USE_YKL1_BRIDGE=1', 'BOARD_HAS_2G_RADIO=1',
+                 'USE_YKL1_AUTOCONNECT_EXPERIMENTAL=1']
+        values = self.defaults((ROOT / 'trunk/user/shared/defaults.c').read_text(), flags)
+        self.assertEqual(values['rt_sta_auto'], '"1"')
+        self.assertEqual(values['sw_mode'], '"3"')
+        self.assertEqual(values['wan_nat_x'], '"0"')
 
     def test_profile_survives_actual_boot_mode_conversion(self):
         flags = ['BOARD_YKL1=1', 'USE_YKL1_BRIDGE=1', 'BOARD_HAS_2G_RADIO=1', 'USE_IPV6=1']
