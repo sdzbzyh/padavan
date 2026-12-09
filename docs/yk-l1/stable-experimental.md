@@ -52,3 +52,20 @@ The private image artifact remains short-lived and must not be redistributed.
 
 Build stable first. Do not flash an experimental image merely because CI passes.
 The currently working device should be left unchanged until a controlled test.
+
+## Stable build and inspection record
+
+- Source: ee88835b6ed561df81bcee8b66bb28e01956a7ab
+- Build success: https://github.com/sdzbzyh/padavan/actions/runs/48216324354
+- Original artifact: firmware-youku-yk-l1-bridge / 16243543837
+- Independent inspection success: https://github.com/sdzbzyh/padavan/actions/runs/48217955816
+- Image: 6,893,893 bytes
+- SHA256: e1f3f5d056f66806b839ff2a2fded2681faf1df889198f97087df7bc8893bb69
+- Header/payload CRC, SquashFS layout and baked uplink/management string checks passed.
+- Runtime/hardware acceptance still pending. No flash was performed by the agent.
+
+Use the extracted .trx via the Padavan Web UI retaining current settings; never
+use the historical OpenWrt updater. Preserve old known-working image/config.
+A saved rt_sta_auto may still read 1; this stable build gates the effective value
+to 0 without overwriting NVRAM. AP.dat should have ApCliEnable=1 (client enabled,
+not auto-scan enabled), and the logs should not start APCLI automatic scans.
