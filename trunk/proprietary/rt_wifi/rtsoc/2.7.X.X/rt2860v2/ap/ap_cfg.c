@@ -9594,6 +9594,10 @@ INT Set_ApCli_Ssid_Proc(
 
 		/* reset BSSID */
 		NdisZeroMemory(pAd->ApCfg.ApCliTab[ifIndex].CfgApCliBssid, MAC_ADDR_LEN);
+#ifdef APCLI_AUTO_CONNECT_SUPPORT
+		NdisZeroMemory(pAd->ApCfg.ApCliTab[ifIndex].AutoConnectBssid, MAC_ADDR_LEN);
+		pAd->MlmeAux.SsidBssTab.BssNr = 0;
+#endif
 
 		/* Upadte PMK and restart WPAPSK state machine for ApCli link */
 		if (((pAd->ApCfg.ApCliTab[ifIndex].AuthMode == Ndis802_11AuthModeWPAPSK) ||
@@ -9627,7 +9631,7 @@ INT Set_ApCli_Bssid_Proc(
 	IN  PSTRING arg)
 {
 	INT i;
-	PSTRING value;
+	UCHAR bssid[MAC_ADDR_LEN] = {0};
 	UCHAR ifIndex;
 	BOOLEAN apcliEn;
 	POS_COOKIE pObj;
@@ -9638,6 +9642,22 @@ INT Set_ApCli_Bssid_Proc(
 
 	ifIndex = pObj->ioctl_if;
 	
+	/* Validate before touching the live interface or either BSSID. */
+	if (strlen(arg) != 0)
+	{
+		if (strlen(arg) != 17)
+			return FALSE;
+		for (i = 0; i < MAC_ADDR_LEN; i++)
+		{
+			if (!isxdigit(arg[i * 3]) || !isxdigit(arg[i * 3 + 1]) ||
+			    (i < MAC_ADDR_LEN - 1 && arg[i * 3 + 2] != ':'))
+				return FALSE;
+			AtoH(arg + i * 3, &bssid[i], 1);
+		}
+		if (bssid[0] & 1) /* Reject multicast/broadcast; zero clears the lock. */
+			return FALSE;
+	}
+
 	apcliEn = pAd->ApCfg.ApCliTab[ifIndex].Enable;
 
 	/* bring apcli interface down first */
@@ -9647,21 +9667,12 @@ INT Set_ApCli_Bssid_Proc(
 		ApCliIfDown(pAd);
 	}
 
-	NdisZeroMemory(pAd->ApCfg.ApCliTab[ifIndex].CfgApCliBssid, MAC_ADDR_LEN);
-
-	if(strlen(arg) == 17)  /* Mac address acceptable format 01:02:03:04:05:06 length 17 */
-	{
-		for (i=0, value = rstrtok(arg,":"); value; value = rstrtok(NULL,":"), i++) 
-		{
-			if((strlen(value) != 2) || (!isxdigit(*value)) || (!isxdigit(*(value+1))) ) 
-				return FALSE;  /* Invalid */
-
-			AtoH(value, &pAd->ApCfg.ApCliTab[ifIndex].CfgApCliBssid[i], 1);
-		}
-
-		if(i != 6)
-			return FALSE;  /* Invalid */
-	}
+	COPY_MAC_ADDR(pAd->ApCfg.ApCliTab[ifIndex].CfgApCliBssid, bssid);
+#ifdef APCLI_AUTO_CONNECT_SUPPORT
+	COPY_MAC_ADDR(pAd->ApCfg.ApCliTab[ifIndex].AutoConnectBssid, bssid);
+	/* Do not retry candidates collected under the previous constraint. */
+	pAd->MlmeAux.SsidBssTab.BssNr = 0;
+#endif
 
 	DBGPRINT(RT_DEBUG_TRACE, ("Set_ApCli_Bssid_Proc (%02X:%02X:%02X:%02X:%02X:%02X)\n",
 		pAd->ApCfg.ApCliTab[ifIndex].CfgApCliBssid[0],

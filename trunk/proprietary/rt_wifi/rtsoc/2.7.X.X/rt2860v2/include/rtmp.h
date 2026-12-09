@@ -2944,6 +2944,10 @@ typedef struct _APCLI_STRUCT {
 	UCHAR CfgSsidLen;
 	CHAR CfgSsid[MAX_LEN_OF_SSID];
 	UCHAR CfgApCliBssid[ETH_LENGTH_OF_ADDRESS];
+#ifdef APCLI_AUTO_CONNECT_SUPPORT
+	/* User constraint; automatic candidate selection must never overwrite it. */
+	UCHAR AutoConnectBssid[ETH_LENGTH_OF_ADDRESS];
+#endif
 	UCHAR CurrentAddress[ETH_LENGTH_OF_ADDRESS];
 
 	ULONG ApCliRcvBeaconTime;

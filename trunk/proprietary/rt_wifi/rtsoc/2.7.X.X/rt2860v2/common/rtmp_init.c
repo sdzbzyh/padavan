@@ -3945,6 +3945,9 @@ VOID	UserCfgInit(
 			apcli_entry->CfgSsidLen = 0;
 			NdisZeroMemory(&(apcli_entry->CfgSsid), MAX_LEN_OF_SSID);
 			NdisZeroMemory(apcli_entry->CfgApCliBssid, MAC_ADDR_LEN);
+#ifdef APCLI_AUTO_CONNECT_SUPPORT
+			NdisZeroMemory(apcli_entry->AutoConnectBssid, MAC_ADDR_LEN);
+#endif
 			NdisZeroMemory(apcli_entry->ApCliMlmeAux.Bssid, MAC_ADDR_LEN);
 		}
 #endif /* APCLI_SUPPORT */

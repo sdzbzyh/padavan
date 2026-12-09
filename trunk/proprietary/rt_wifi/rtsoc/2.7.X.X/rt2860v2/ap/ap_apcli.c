@@ -2961,6 +2961,7 @@ BOOLEAN ApCliAutoConnectExec(
 {
 	UCHAR			ifIdx, CfgSsidLen, entryIdx;
 	STRING			*pCfgSsid;
+	BOOLEAN preferredSeen = FALSE;
 	BSS_TABLE		*pScanTab, *pSsidBssTab;
 
 	DBGPRINT(RT_DEBUG_TRACE, ("---> ApCliAutoConnectExec()\n"));
@@ -2991,7 +2992,23 @@ BOOLEAN ApCliAutoConnectExec(
 	pScanTab = &pAd->ScanTab;
 	pSsidBssTab = &pAd->MlmeAux.SsidBssTab;
 	pSsidBssTab->BssNr = 0;
-	
+
+	/* Prefer the configured BSSID whenever it is visible, even if its
+	 * credentials no longer match. Only absence permits SSID fallback. */
+	if (!MAC_ADDR_EQUAL(pAd->ApCfg.ApCliTab[ifIdx].AutoConnectBssid, ZERO_MAC_ADDR))
+	{
+		for (entryIdx = 0; entryIdx < pScanTab->BssNr; entryIdx++)
+		{
+			if (pScanTab->BssEntry[entryIdx].Channel != 0 &&
+			    MAC_ADDR_EQUAL(pAd->ApCfg.ApCliTab[ifIdx].AutoConnectBssid,
+			                   pScanTab->BssEntry[entryIdx].Bssid))
+			{
+				preferredSeen = TRUE;
+				break;
+			}
+		}
+	}
+
 	/*
 		Find out APs with the desired SSID.  
 	*/
@@ -3002,8 +3019,14 @@ BOOLEAN ApCliAutoConnectExec(
 		if ( pBssEntry->Channel == 0)
 			break;
 
-		if (NdisEqualMemory(pCfgSsid, pBssEntry->Ssid, CfgSsidLen) &&
-							(pBssEntry->SsidLen) &&
+		/* Only use other BSSIDs when the preferred one was not seen. */
+		if (preferredSeen &&
+		    !MAC_ADDR_EQUAL(pAd->ApCfg.ApCliTab[ifIdx].AutoConnectBssid, pBssEntry->Bssid))
+			continue;
+
+		/* SSIDs are byte strings: a shared prefix is not the same network. */
+		if ((CfgSsidLen > 0) && (pBssEntry->SsidLen == CfgSsidLen) &&
+			NdisEqualMemory(pCfgSsid, pBssEntry->Ssid, CfgSsidLen) &&
 							(pSsidBssTab->BssNr < MAX_LEN_OF_BSS_TABLE))
 		{	
 			if (ApcliCompareAuthEncryp(&pAd->ApCfg.ApCliTab[ifIdx],

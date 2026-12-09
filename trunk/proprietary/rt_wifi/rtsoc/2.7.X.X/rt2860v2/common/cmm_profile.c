@@ -853,6 +853,9 @@ static void rtmp_read_ap_client_from_file(
 				macptr=macptr+3;
 			}	
 			memcpy(pApCliEntry->CfgApCliBssid, &macAddress, ETH_LENGTH_OF_ADDRESS);
+#ifdef APCLI_AUTO_CONNECT_SUPPORT
+			COPY_MAC_ADDR(pApCliEntry->AutoConnectBssid, macAddress);
+#endif
 			pApCliEntry->Valid = FALSE;/* it should be set when successfuley association*/
 		}
 	}
