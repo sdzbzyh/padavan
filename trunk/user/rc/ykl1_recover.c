@@ -53,13 +53,14 @@ static void event(const char *state, unsigned channel)
  }
  logmessage("YK-L1 recovery", "%s channel=%u", state, channel);
 }
-static int settings(struct yk_scan *q)
+static int load_settings(struct yk_scan *q)
 {
  const char *ssid, *mac;
  unsigned i, b[6];
  memset(q, 0, sizeof(*q)); q->version = YK_RECOVERY_VERSION;
- if (!get_ap_mode() || nvram_get_int("rt_mode_x") != 3 ||
-     !nvram_get_int("rt_radio_x") || nvram_match("ykl1_recovery", "0") ||
+ if (nvram_get_int("ykl1_recovery_paused") ||
+     !get_ap_mode() || nvram_get_int("rt_mode_x") != 3 ||
+     !nvram_get_int("rt_radio_x") ||
      !is_interface_up(IFNAME_2G_APCLI)) return 0;
  ssid = nvram_safe_get("rt_sta_ssid");
  if (!*ssid || strlen(ssid) > sizeof(q->ssid)) return 0;
@@ -77,23 +78,41 @@ static int settings(struct yk_scan *q)
  }
  return 1;
 }
-static int unchanged(const struct yk_scan *old)
+static int same_config(const struct yk_scan *old)
 {
  struct yk_scan current;
- return !quitting && settings(&current) && current.ssid_len == old->ssid_len &&
+ return load_settings(&current) && current.ssid_len == old->ssid_len &&
         !memcmp(current.ssid, old->ssid, sizeof(current.ssid)) &&
         !memcmp(current.preferred, old->preferred, sizeof(current.preferred));
 }
+static int settings(struct yk_scan *q)
+{
+ return !nvram_match("ykl1_recovery", "0") && load_settings(q);
+}
+static int unchanged(const struct yk_scan *old)
+{
+ return !quitting && !nvram_match("ykl1_recovery", "0") && same_config(old);
+}
+static void restore_client(int fd, const struct yk_scan *cfg, int *disabled)
+{
+ char enable[] = "ApCliEnable=1";
+ /* Cleanup must work on cancellation/feature-disable too. Do not alter the
+  * selected channel/BSSID, or re-enable a radio/mode/interface that was stopped. */
+ if (*disabled && same_config(cfg) &&
+     request(fd, RTPRIV_IOCTL_SET, enable, sizeof(enable), 0) == 0) *disabled = 0;
+}
 void start_ykl1_recovery(void)
 {
- if (!nvram_match("ykl1_recovery", "0") && get_ap_mode() &&
+ if (!nvram_get_int("ykl1_recovery_paused") &&
+     !nvram_match("ykl1_recovery", "0") && get_ap_mode() &&
      nvram_get_int("rt_mode_x") == 3 && nvram_get_int("rt_radio_x") &&
      !pids("ykl1_recover")) eval("/sbin/ykl1_recover");
 }
 int ykl1_recover_main(int argc, char **argv)
 {
- int lock, fd, was_linked = 0;
+ int lock, fd, was_linked = 0, client_disabled = 0;
  struct yk_policy policy;
+ struct yk_scan active_cfg;
  (void)argc; (void)argv;
  lock = open("/var/run/ykl1-recovery.lock", O_CREAT | O_RDWR, 0600);
  if (lock < 0) return 1;
@@ -108,6 +127,7 @@ int ykl1_recover_main(int argc, char **argv)
  signal(SIGTERM, stop_worker); signal(SIGINT, stop_worker);
  fd = socket(AF_INET, SOCK_DGRAM, 0);
  if (fd < 0) { close(lock); return 1; }
+ memset(&active_cfg, 0, sizeof(active_cfg));
  memset(&policy, 0, sizeof(policy)); policy.next = monotime() + 45;
  event("startup-grace", 0);
  while (!quitting) {
@@ -117,14 +137,19 @@ int ykl1_recover_main(int argc, char **argv)
   int linked = enabled && get_apcli_connected(IFNAME_2G_APCLI);
   if (linked && !was_linked) event("link-up", 0);
   was_linked = linked;
+  if (!enabled) restore_client(fd, &active_cfg, &client_disabled);
   if (!yk_due(&policy, monotime(), enabled, linked)) { sleep(5); continue; }
   q = cfg;
   q.action = YK_SCAN_START;
   /* Third completed miss may use a same-SSID fallback. */
   q.allow_fallback = !yk_has_preferred(&q) || policy.misses >= 2;
   if (set_value(fd, "ApCliAutoConnect", "0") ||
-      set_value(fd, "ApCliEnable", "0") ||
-      request(fd, RTPRIV_IOCTL_GSITESURVEY, &q, sizeof(q), YK_RECOVERY_FLAG) || !q.accepted) {
+      set_value(fd, "ApCliEnable", "0")) {
+   event("scan-disable-failed", 0);
+   goto retry;
+  }
+  client_disabled = 1; active_cfg = cfg;
+  if (request(fd, RTPRIV_IOCTL_GSITESURVEY, &q, sizeof(q), YK_RECOVERY_FLAG) || !q.accepted) {
    event("scan-not-started", 0);
    goto retry;
   }
@@ -161,6 +186,7 @@ int ykl1_recover_main(int argc, char **argv)
     event("reconnect-command-failed", q.channel);
     goto retry;
    }
+   client_disabled = 0;
    event(q.preferred_seen ? "connecting-preferred" : "connecting-fallback", q.channel);
    policy.next = monotime() + 60;
   }
@@ -168,10 +194,11 @@ int ykl1_recover_main(int argc, char **argv)
   continue;
 retry:
   /* Never leave the STA disabled on an error, but respect radio/config changes. */
-  if (unchanged(&cfg)) set_value(fd, "ApCliEnable", "1");
+  restore_client(fd, &active_cfg, &client_disabled);
   yk_failed(&policy, monotime());
   sleep(5);
  }
+ restore_client(fd, &active_cfg, &client_disabled);
  close(fd); close(lock);
  return 0;
 }

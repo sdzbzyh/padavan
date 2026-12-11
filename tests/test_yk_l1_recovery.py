@@ -170,3 +170,52 @@ int main(void) {
         self.assertIn('Ssid[2 * MAX_LEN_OF_SSID + 3]', source)
         self.assertIn('if ((strlen(msg) + max_len) >= BufLen)', source)
         self.assertIn('if (BufLen < max_len + 1)', source)
+
+    def test_actual_project_headers_for_changed_rc_units(self):
+        # Do not mock rc.h here: the earlier mock-only test missed SIGTERM and
+        # the nonexistent killall C API in net_wifi.c. glibc no longer declares
+        # uClibc's stime(), so provide that one declaration for a syntax check.
+        with tempfile.TemporaryDirectory() as tmp:
+            shim = Path(tmp) / 'host-time.h'
+            shim.write_text('#include <time.h>\nextern int stime(const time_t *);\n')
+            flags = ['-DUSE_YKL1_RECOVERY', '-DUSE_YKL1_BRIDGE', '-DBOARD_YKL1',
+                     '-DBOARD_HAS_2G_RADIO=1', '-DBOARD_HAS_5G_RADIO=0',
+                     '-DBOARD_2G_IN_SOC=1', '-DUSE_RT2860V2_AP']
+            includes = [RC, ROOT/'trunk/user/shared', ROOT/'trunk/user/shared/include',
+                        ROOT/'trunk/user/wireless_tools', DRIVER/'include']
+            for unit in ('net_wifi.c', 'watchdog.c', 'ykl1_recover.c', 'rc.c'):
+                with self.subTest(unit=unit):
+                    subprocess.run(['cc', '-fsyntax-only', '-Werror=implicit-function-declaration',
+                                    '-include', str(shim), *flags,
+                                    *['-I'+str(path) for path in includes],
+                                    '-idirafter', '/usr/include/linux', str(RC/unit)], check=True)
+
+    def test_complete_worker_recovery_and_cleanup_paths(self):
+        import shutil
+        fixture = ROOT / 'tests/fixtures/yk-l1-recovery'
+        with tempfile.TemporaryDirectory() as temp:
+            tmp = Path(temp)
+            shutil.copyfile(fixture/'mock_sys.h', tmp/'mock_sys.h')
+            shutil.copyfile(fixture/'runtime.c', tmp/'runtime.c')
+            (tmp/'iwlib.h').write_text('#include <linux/wireless.h>\n')
+            (tmp/'ralink_priv.h').write_text('#define RTPRIV_IOCTL_SET (SIOCIWFIRSTPRIV+2)\n#define RTPRIV_IOCTL_GSITESURVEY (SIOCIWFIRSTPRIV+13)\n')
+            (tmp/'mock_rc.h').write_text('''
+#define IFNAME_2G_APCLI "apcli0"
+int get_ap_mode(void);
+int nvram_get_int(const char *);
+int nvram_match(const char *, const char *);
+char *nvram_safe_get(const char *);
+int is_interface_up(const char *);
+int pids(const char *);
+int eval(const char *);
+int get_apcli_connected(const char *);
+void logmessage(const char *, const char *, ...);
+''')
+            worker = (RC/'ykl1_recover.c').read_text().replace('"rc.h"', '"mock_rc.h"')
+            worker = worker.replace('#include "ykl1_recover_policy.h"', '#include "ykl1_recover_policy.h"\n#include "mock_sys.h"')
+            (tmp/'worker.c').write_text(worker)
+            exe = tmp/'runtime'
+            subprocess.run(['cc', '-std=gnu99', '-Wall', '-Wextra', '-Werror',
+                            '-DUSE_YKL1_RECOVERY', '-I'+str(tmp), '-I'+str(RC),
+                            '-I'+str(DRIVER/'include'), str(tmp/'runtime.c'), '-o', str(exe)], check=True)
+            subprocess.run([str(exe)], check=True, timeout=10)

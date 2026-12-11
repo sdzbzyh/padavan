@@ -26,6 +26,7 @@
 #include <sys/types.h>
 #include <net/if.h>
 #include <time.h>
+#include <signal.h>
 
 #include "rc.h"
 #include "switch.h"
@@ -414,7 +415,11 @@ stop_wifi_all_rt(void)
 	phy_isolate_inic(1);
 #endif
 #if defined(USE_YKL1_RECOVERY)
-	killall("ykl1_recover", SIGTERM);
+	{
+		char *svcs[] = { "ykl1_recover", NULL };
+		nvram_set_int_temp("ykl1_recovery_paused", 1);
+		kill_services(svcs, 3, 1);
+	}
 #endif
 	// stop ApCli
 	wif_control(IFNAME_2G_APCLI, 0);
@@ -671,6 +676,7 @@ start_wifi_apcli_rt(int radio_on)
 		if (get_apcli_sta_auto(0))
 			doSystem("iwpriv %s set %s=%d", ifname_apcli, "ApCliAutoConnect", 1);
 #if defined(USE_YKL1_RECOVERY)
+		nvram_set_int_temp("ykl1_recovery_paused", 0);
 		start_ykl1_recovery();
 #endif
 #endif

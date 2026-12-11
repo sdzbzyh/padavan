@@ -16,6 +16,7 @@
  */
 
 #include <stdio.h>
+#include <limits.h>
 #include <signal.h>
 #include <time.h>
 #include <errno.h>

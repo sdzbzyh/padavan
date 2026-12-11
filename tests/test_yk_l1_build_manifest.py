@@ -27,3 +27,22 @@ class ManifestTests(unittest.TestCase):
             build_manifest(data, config + recovery + extra, 'test')
         with self.assertRaises(ValueError):
             build_manifest(data, config.replace(b'ENABLE_IPV6=y', b'ENABLE_IPV6=n'), 'test')
+
+    def test_recovery_applet_is_actually_in_rootfs(self):
+        import tempfile
+        from yk_l1_build_manifest import verify_recovery_root
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root/'sbin').mkdir()
+            binary = bytearray(20)
+            binary[:6] = b'\x7fELF\x01\x01'
+            binary[18:20] = (8).to_bytes(2, 'little')
+            binary += b'YK-L1 recovery\0scan-query-failed\0startup-grace\0'
+            (root/'sbin/rc').write_bytes(binary)
+            with self.assertRaises(ValueError):
+                verify_recovery_root(root)
+            (root/'sbin/ykl1_recover').symlink_to('rc')
+            self.assertTrue(verify_recovery_root(root))
+            (root/'sbin/rc').write_bytes(binary[:20])
+            with self.assertRaises(ValueError):
+                verify_recovery_root(root)

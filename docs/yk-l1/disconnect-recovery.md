@@ -71,3 +71,30 @@ new channel, change channel while connected, AP absent/reappears, fallback with
 same SSID, and IPv4 DHCP/public IPv6/inbound business after each recovery. A passing
 build does not prove these tests. Do not intentionally cut the only remote access
 path to test. Keep the prior fixed-channel image/config as rollback.
+
+## Full review after build 48691694984 failed
+
+The previous inline-macro fix passed the driver compile, but the rc stage failed:
+`net_wifi.c:417: SIGTERM undeclared`. Review also found the new code called a
+nonexistent project C API `killall()`, which the mock-only worker tests could not
+catch. Use the existing `kill_services()` API instead, and pause watchdog recovery
+supervision with a temporary NVRAM flag during radio teardown/startup. No flash
+write is introduced by that pause flag.
+
+Worker cleanup now separately restores a client it disabled when the feature is
+turned off or SIGTERM arrives during scanning. Cleanup still refuses to re-enable
+an explicitly stopped radio/interface or apply to a changed SSID/preference.
+This fixes the prior cancellation path leaving a usable interface disabled.
+
+Expanded tests compile net_wifi.c, watchdog.c, rc.c and the worker with real
+project headers and implicit declarations treated as errors (host-only stime
+prototype for glibc compatibility). An executable mock harness runs the complete
+production worker through healthy link, channel recovery, command failure/retry,
+SIGTERM, feature disable, radio off, config change, failed query, busy scan and
+unsupported ABI. This complements, not replaces, MIPS compilation/hardware tests.
+
+CI diagnostics now distinguish real compiler/make failures from OpenSSL banners,
+strip echoed workflow commands, and can inspect a previous failed run's logs on a
+runner. The recovery manifest additionally requires a real ykl1_recover -> rc
+symlink and MIPS ELF rc containing the backend in the final rootfs, preventing a
+successful image build from silently omitting the worker.

@@ -10,7 +10,14 @@ ANSI = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]')
 
 
 def extract(lines):
-    clean = [ANSI.sub('', line).strip() for line in lines]
+    clean = []
+    for line in lines:
+        line = ANSI.sub('', line).strip()
+        line = re.sub(r'^\d{4}-\d\d-\d\dT\S+\s+', '', line)
+        line = re.sub(r'^##\[error\]', '', line)
+        if line.startswith(('echo ', 'print(', 'errors =', 'for line ', 'if [', 'python3 ')):
+            continue
+        clean.append(line)
     primary = list(dict.fromkeys(line for line in clean if ERROR.search(line)))
     secondary = list(dict.fromkeys(line for line in clean if MAKE.search(line)))
     return primary[:25] + secondary[-10:]

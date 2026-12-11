@@ -1,0 +1,101 @@
+#include <assert.h>
+#include <stdarg.h>
+#include "worker.c"
+static int scenario, enabled, radio_on, changed, linked;
+static int disabled, attempts, channels, enable_calls, failed_channel, querying;
+static unsigned long now;
+int mock_open(const char *s,int f,...) {(void)s;(void)f;return 3;}
+int mock_close(int fd) {(void)fd;return 0;}
+int mock_flock(int fd,int mode) {(void)fd;(void)mode;return 0;}
+int mock_daemon(int a,int b) {(void)a;(void)b;return 0;}
+int mock_socket(int a,int b,int c) {(void)a;(void)b;(void)c;return 4;}
+int mock_prctl(int p,...) {(void)p;return 0;}
+void mock_signal(int n,void(*f)(int)) {(void)n;(void)f;}
+int mock_sysinfo(struct sysinfo *s) {memset(s,0,sizeof(*s));s->uptime=now;return 0;}
+FILE *mock_fopen(const char *p,const char *m) {(void)p;(void)m;return NULL;}
+int get_ap_mode(void) {return 1;}
+int nvram_get_int(const char *key) {
+ if (!strcmp(key,"rt_mode_x")) return 3;
+ if (!strcmp(key,"rt_radio_x")) return radio_on;
+ return 0;
+}
+int nvram_match(const char *key,const char *value) {
+ return !strcmp(key,"ykl1_recovery") && !strcmp(value,"0") && !enabled;
+}
+char *nvram_safe_get(const char *key) {
+ if (!strcmp(key,"rt_sta_ssid")) return changed ? "xyz" : "abc";
+ if (!strcmp(key,"rt_sta_bssid")) return "02:01:02:03:04:05";
+ return "";
+}
+int is_interface_up(const char *name) {(void)name;return radio_on;}
+int pids(const char *name) {(void)name;return 0;}
+int eval(const char *name) {(void)name;return 0;}
+int get_apcli_connected(const char *name) {(void)name;return linked;}
+void logmessage(const char *name,const char *fmt,...) {(void)name;(void)fmt;}
+unsigned mock_sleep(unsigned seconds) {
+ now+=seconds; assert(now<1000);
+ if (querying && seconds==1) {
+  if (scenario==3) quitting=1;
+  if (scenario==4) enabled=0;
+  if (scenario==5) {radio_on=0;quitting=1;}
+  if (scenario==6) {changed=1;quitting=1;}
+ }
+ if ((linked && now>=100) || now>=220 || (!enabled && now>=60)) quitting=1;
+ return 0;
+}
+int mock_ioctl(int fd,unsigned long cmd,void *arg) {
+ struct iwreq *wrq=arg;
+ (void)fd;
+ if (cmd==RTPRIV_IOCTL_SET) {
+  const char *text=wrq->u.data.pointer;
+  assert(strcmp(text,"ApCliAutoConnect=1"));
+  if (!strcmp(text,"ApCliEnable=0")) disabled=1;
+  if (!strcmp(text,"Channel=11")) {
+   if (scenario==2 && !failed_channel) {failed_channel=1;return -1;}
+   channels++;
+  }
+  if (!strcmp(text,"ApCliEnable=1")) {
+   enable_calls++;disabled=0;
+   if (channels) linked=1;
+  }
+  return 0;
+ }
+ assert(cmd==RTPRIV_IOCTL_GSITESURVEY && wrq->u.data.flags==YK_RECOVERY_FLAG);
+ {
+  struct yk_scan *q=wrq->u.data.pointer;
+  if (q->action==YK_SCAN_START) {
+   attempts++;
+   if (scenario==8) {q->accepted=0;return 0;}
+   if (scenario==9) {wrq->u.data.length=0;return 0;}
+   q->accepted=1;q->scanning=1;q->serial=1;querying=1;
+  } else {
+   querying=0;
+   if (scenario==7) return -1;
+   if (scenario==10) {q->scanning=1;return 0;}
+   q->scanning=0;q->found=1;q->preferred_seen=1;q->channel=11;
+   if (scenario==11) q->channel=0;
+   if (scenario==14) {q->preferred_seen=0;q->found=q->allow_fallback;}
+   if (scenario==15) {assert(!q->allow_fallback);q->found=0;}
+   memcpy(q->bssid,q->preferred,6);
+  }
+ }
+ return 0;
+}
+int main(void) {
+ for (scenario=0;scenario<=15;scenario++) {
+  enabled=(scenario!=13);radio_on=1;changed=disabled=attempts=channels=enable_calls=0;
+  failed_channel=querying=quitting=0;now=0;linked=(scenario==0);
+  assert(ykl1_recover_main(0,NULL)==0);
+  if (scenario==0) assert(!attempts && !disabled && !channels);
+  if (scenario==1) assert(attempts==1 && channels==1 && linked && !disabled);
+  if (scenario==2) assert(attempts==2 && failed_channel && linked && !disabled);
+  if (scenario==3 || scenario==4) assert(!channels && !disabled && enable_calls==1);
+  if (scenario==5 || scenario==6) assert(!channels && disabled && !enable_calls);
+  if (scenario>=7 && scenario<=11) assert(attempts>=2 && !channels && !disabled);
+  if (scenario==12) assert(linked && !disabled); /* repeated ordinary recovery */
+  if (scenario==13) assert(!attempts && !disabled);
+  if (scenario==14) assert(attempts==3 && linked && !disabled);
+  if (scenario==15) assert(attempts>=2 && !channels && !disabled);
+ }
+ return 0;
+}
