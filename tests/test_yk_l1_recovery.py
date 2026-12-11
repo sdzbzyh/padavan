@@ -198,10 +198,11 @@ int main(void) {
             shim.write_text('#include <time.h>\nextern int stime(const time_t *);\n')
             flags = ['-DUSE_YKL1_RECOVERY', '-DUSE_YKL1_BRIDGE', '-DBOARD_YKL1',
                      '-DBOARD_HAS_2G_RADIO=1', '-DBOARD_HAS_5G_RADIO=0',
-                     '-DBOARD_2G_IN_SOC=1', '-DUSE_RT2860V2_AP']
+                     '-DBOARD_2G_IN_SOC=1', '-DUSE_RT2860V2_AP', '-DUSE_MTK_ESW']
             includes = [RC, ROOT/'trunk/user/shared', ROOT/'trunk/user/shared/include',
-                        ROOT/'trunk/user/wireless_tools', DRIVER/'include']
-            for unit in ('net_wifi.c', 'watchdog.c', 'ykl1_recover.c', 'rc.c'):
+                        ROOT/'trunk/user/wireless_tools', DRIVER/'include',
+                        ROOT/'trunk/linux-3.4.x/drivers/net/raeth']
+            for unit in ('net_wifi.c', 'watchdog.c', 'ykl1_recover.c', 'rc.c', 'net_lan.c'):
                 with self.subTest(unit=unit):
                     subprocess.run(['cc', '-fsyntax-only', '-Werror=implicit-function-declaration',
                                     '-include', str(shim), *flags,
@@ -289,3 +290,65 @@ int main(void) {
  return 0;
 }
 '''.replace('SCAN\n', scan+'\n'))
+
+    def test_actual_bridge_boot_finishes_main_before_client(self):
+        source = (RC/'net_lan.c').read_text()
+        body = source[source.index('void\ninit_bridge('):source.index('\nvoid\nconfig_bridge(')]
+        self.compile_run(r'''
+#include <assert.h>
+#include <string.h>
+#include <stdarg.h>
+#include <stddef.h>
+#define USE_YKL1_BRIDGE
+#define BOARD_2G_IN_SOC 1
+#define BOARD_HAS_5G_RADIO 0
+#define BOARD_RAM_SIZE 128
+#define IFNAME_MAC "eth2"
+#define IFNAME_LAN "eth2.1"
+#define IFNAME_BR "br0"
+#define IFNAME_2G_MAIN "ra0"
+#define IFUP 1
+#define SWAPI_WAN_BRIDGE_DISABLE_WAN 0
+#define SWAPI_WAN_BWAN_ISOLATION_NONE 0
+static int mode=3,radio=1,main_up,final_profile,client_calls,bridge_up;
+static int get_enabled_radio_rt(void) {return radio;}
+static int get_mode_radio_rt(void) {return mode;}
+static char *nvram_safe_get(const char *key) {(void)key;return "54:36:9b:11:d4:41";}
+static void switch_config_vlan(int n) {(void)n;}
+static void phy_bridge_mode(int a,int b) {(void)a;(void)b;}
+static void set_interface_hwaddr(const char *n,const char *a) {(void)n;(void)a;}
+static void ifconfig(const char *n,int f,void *a,void *b) {
+ (void)f;(void)a;(void)b;if (!strcmp(n,"br0")) bridge_up=1;
+}
+static void switch_config_base(void) {}
+static void switch_config_storm(void) {}
+static void switch_config_link(void) {}
+static void phy_ports_power(int n) {(void)n;}
+static void gen_ralink_config_2g(int bootstrap) {final_profile=!bootstrap;}
+static void doSystem(const char *fmt,const char *name,const char *state) {
+ (void)fmt;assert(!strcmp(name,"ra0")); main_up=!strcmp(state,"up");
+}
+static void br_add_del_bridge(const char *n,int a) {(void)n;(void)a;}
+static void br_set_stp(const char *n,int a) {(void)n;(void)a;}
+static void br_set_fd(const char *n,int a) {(void)n;(void)a;}
+static void br_add_del_if(const char *n,const char *i,int a) {(void)n;(void)i;(void)a;}
+static void start_wifi_ap_rt(int on) {(void)on;}
+static void start_wifi_wds_rt(int on) {(void)on;}
+static void start_wifi_apcli_rt(int on) {
+ client_calls++;
+ if (mode==3) assert(!main_up && final_profile && bridge_up);
+ (void)on;
+}
+static void sleep(int n) {(void)n;}
+static void usleep(int n) {(void)n;}
+static void update_vga_clamp_rt(int n) {(void)n;}
+static void restart_guest_lan_isolation(void) {}
+static void nvram_set_int_temp(const char *n,int a) {(void)n;(void)a;}
+BODY
+int main(void) {
+ init_bridge(1);assert(client_calls==1 && !main_up && final_profile);
+ mode=0;client_calls=0;init_bridge(1);assert(client_calls==1);
+ mode=3;radio=0;client_calls=0;init_bridge(1);assert(client_calls==1 && !main_up);
+ return 0;
+}
+'''.replace('BODY', body))

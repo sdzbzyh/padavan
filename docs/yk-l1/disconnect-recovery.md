@@ -124,3 +124,34 @@ Diagnostic additions report ioctl errno, ABI length mismatch, and driver refusal
 conditions (scan busy, auto-connect running, interrupt readiness and MLME state).
 A successful build of this follow-up still requires hardware confirmation; if
 refusals remain, these diagnostics distinguish them without another blind patch.
+
+## Cold-start data-path failure and ordered client start
+
+Hardware report for de34be7: boot on the correct channel 7 associated immediately,
+but gateway ping failed and the gateway ARP entry had flags 0x0. Bridge ports were
+forwarding, filter policies ACCEPT, and bridge netfilter disabled. Disabling the
+worker alone was not demonstrated to restore service; applying unchanged web
+settings had no effect, while manually restarting wireless restored gateway ping
+4/4 and complete ARP (0x2). Do not describe this as evidence that disabling the
+worker fixed it. The empty stainfo table is inconclusive because the driver's
+show path filters APCLI entries; connStatus output uses debug macros.
+
+Source review shows init_bridge opens a temporary ra0 for pseudo-interface
+creation, starts APCLI, then closes ra0 and writes the final profile. This allows
+association and the new worker to start before bootstrap teardown is finished.
+Manual restart instead stops interfaces, writes the final profile, then opens
+APCLI. For the opt-in YK-L1 bridge/client-only mode, defer APCLI until br0 is up,
+ra0 is down, and final config is written. Opening the last remaining client after
+bootstrap teardown also uses the normal driver open/reinitialization path. Do
+not bring ra0 back up to implement this change, add NAT, or alter IPv6/USB.
+Other profiles retain their original order. The actual init_bridge function is
+executed in a regression harness to assert this ordering and exactly one client
+start for client-only, ordinary AP mode and radio-off cases; net_lan.c is also
+syntax-checked with real project/switch headers.
+
+The worker now records disabled/inactive/enabled transitions instead of leaving
+an old link-up status after feature disable. It still does not probe the gateway
+or treat association as proof of usable forwarding. This startup-order change
+is not hardware validated: do not label its firmware known-good until cold boot,
+wrong-stored-channel recovery, downstream IPv4 and public IPv6 pass on hardware.
+The user's currently working router must not be changed remotely by build jobs.

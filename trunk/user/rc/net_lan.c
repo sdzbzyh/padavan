@@ -226,6 +226,11 @@ init_bridge(int is_ap_mode)
 #if BOARD_2G_IN_SOC
 	start_wifi_ap_rt(rt_radio_on);
 	start_wifi_wds_rt(rt_radio_on);
+#if defined(USE_YKL1_BRIDGE)
+	/* Finish the temporary main-interface lifecycle before client association.
+	 * Cold boot otherwise closes ra0 while the new APCLI link is already live. */
+	if (!is_ap_mode || rt_mode_x != 3)
+#endif
 	start_wifi_apcli_rt(rt_radio_on);
 #if BOARD_HAS_5G_RADIO
 	start_wifi_ap_wl(wl_radio_on);
@@ -240,6 +245,11 @@ init_bridge(int is_ap_mode)
 #endif
 	start_wifi_ap_rt(rt_radio_on);
 	start_wifi_wds_rt(rt_radio_on);
+#if defined(USE_YKL1_BRIDGE)
+	/* Finish the temporary main-interface lifecycle before client association.
+	 * Cold boot otherwise closes ra0 while the new APCLI link is already live. */
+	if (!is_ap_mode || rt_mode_x != 3)
+#endif
 	start_wifi_apcli_rt(rt_radio_on);
 #endif
 
@@ -286,6 +296,13 @@ init_bridge(int is_ap_mode)
 
 	if (rt_radio_on)
 		update_vga_clamp_rt(1);
+#endif
+
+#if defined(USE_YKL1_BRIDGE)
+	/* Match the successful manual wireless restart: final profile is written,
+	 * temporary ra0 is down, then open/initialize APCLI. Do not bring AP back up. */
+	if (is_ap_mode && rt_mode_x == 3)
+		start_wifi_apcli_rt(rt_radio_on);
 #endif
 
 	restart_guest_lan_isolation();

@@ -119,7 +119,7 @@ void start_ykl1_recovery(void)
 }
 int ykl1_recover_main(int argc, char **argv)
 {
- int lock, fd, was_linked = 0, client_disabled = 0;
+ int lock, fd, was_linked = 0, client_disabled = 0, was_enabled = -1;
  struct yk_policy policy;
  struct yk_scan active_cfg;
  (void)argc; (void)argv;
@@ -144,6 +144,11 @@ int ykl1_recover_main(int argc, char **argv)
   unsigned poll;
   int enabled = settings(&cfg);
   int linked = enabled && get_apcli_connected(IFNAME_2G_APCLI);
+  if (enabled != was_enabled) {
+   if (!enabled) event(nvram_match("ykl1_recovery", "0") ? "disabled" : "inactive", 0);
+   else if (was_enabled == 0) event("enabled", 0);
+   was_enabled = enabled;
+  }
   if (linked && !was_linked) event("link-up", 0);
   was_linked = linked;
   if (!enabled) restore_client(fd, &active_cfg, &client_disabled);
