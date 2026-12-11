@@ -309,7 +309,22 @@ jobs:
         working-directory: trunk
         run: |
           echo "[$(date -u '+%H:%M:%S')] firmware build started"
-          ./build_firmware.sh
+          set +e
+          ./build_firmware.sh 2>&1 | tee "$RUNNER_TEMP/firmware-build.log"
+          result=${PIPESTATUS[0]}
+          set -e
+          if [ "$result" -ne 0 ]; then
+            python3 - <<'PYCODE'
+          import os, re
+          from pathlib import Path
+          lines = (Path(os.environ['RUNNER_TEMP']) / 'firmware-build.log').read_text(errors='replace').splitlines()
+          errors = [line for line in lines if re.search(r'error:|undefined reference|\*\*\*|No such file', line)]
+          for line in errors[-20:]:
+              text = line.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+              print('::error title=Target build diagnostic::' + text)
+          PYCODE
+            exit "$result"
+          fi
           echo "[$(date -u '+%H:%M:%S')] firmware build done"
 
       - name: Verify firmware
