@@ -449,6 +449,20 @@ nvram_convert_misc_values(void)
 		nvram_set_int("sw_mode", 1);
 #endif
 
+#if defined(USE_YKL1_BRIDGE)
+	/* Upgrades preserve NVRAM: apply this profile revision once, not only
+	 * factory defaults. Never reset credentials or the management address. */
+	if (nvram_get_int("ykl1_bridge_rev") < 2) {
+		nvram_set_int("sw_mode", 3);
+		nvram_set_int("wan_nat_x", 0);
+		nvram_set_int("dhcp_enable_x", 0);
+		nvram_set_int("lan_dhcpd_x", 0);
+		nvram_set_int("rt_sta_wisp", 0);
+		nvram_set_int("rt_channel", 4);
+		nvram_set_int("ykl1_bridge_rev", 2);
+	}
+#endif
+
 	/* check router mode */
 	sw_mode = nvram_get_int("sw_mode");
 	if (sw_mode == 1) {
@@ -1582,6 +1596,9 @@ static const applet_rc_t applets_rc[] = {
 	{ "detect_internet",	detect_internet_main	},
 
 	{ "watchdog",		watchdog_main		},
+#if defined(USE_YKL1_RECOVERY)
+	{ "ykl1_recover",	ykl1_recover_main	},
+#endif
 	{ "rstats",		rstats_main		},
 
 	{ "mtk_gpio",		cpu_gpio_main		},

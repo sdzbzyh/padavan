@@ -1716,6 +1716,9 @@ VOID ApSiteSurvey(
 
     AsicDisableSync(pAd);
 
+#ifdef APCLI_SUPPORT
+	pAd->ApCfg.Ykl1SurveySerial++;
+#endif
     BssTableInit(&pAd->ScanTab);
     pAd->Mlme.ApSyncMachine.CurrState = AP_SYNC_IDLE;
 

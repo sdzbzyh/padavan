@@ -558,6 +558,25 @@ symlink_sku_file(const char *sku_file, const char *prefix, const char *cc, int r
 		symlink(sku_link, sku_file);
 }
 
+/* AP.dat values must be canonical, nonzero unicast MAC addresses. */
+static int
+valid_apcli_bssid(const char *value)
+{
+	unsigned char mac[6];
+	int i;
+
+	if (!value || strlen(value) != 17 ||
+	    strspn(value, "0123456789abcdefABCDEF:") != 17)
+		return 0;
+	for (i = 0; i < 17; i++) {
+		if ((i % 3 == 2) != (value[i] == ':'))
+			return 0;
+	}
+	if (!ether_atoe(value, mac) || (mac[0] & 1))
+		return 0;
+	return !!(mac[0] | mac[1] | mac[2] | mac[3] | mac[4] | mac[5]);
+}
+
 static int
 gen_ralink_config(int is_soc_ap, int is_aband, int disable_autoscan)
 {
@@ -1486,7 +1505,11 @@ gen_ralink_config(int is_soc_ap, int is_aband, int disable_autoscan)
 
 	fprintf(fp, "ApCliEnable=%d\n", i_val);
 	fprintf(fp, "ApCliSsid=%s\n", p_str);
-	fprintf(fp, "ApCliBssid=\n");
+	/* An empty/invalid BSSID preserves SSID-only association. */
+	p_str = nvram_wlan_get(is_aband, "sta_bssid");
+	if (!valid_apcli_bssid(p_str))
+		p_str = "";
+	fprintf(fp, "ApCliBssid=%s\n", p_str);
 
 	p_str = nvram_wlan_get(is_aband, "sta_auth_mode");
 	if (!strcmp(p_str, "psk"))

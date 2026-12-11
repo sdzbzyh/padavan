@@ -3481,7 +3481,7 @@ PSTRING GetAuthMode(CHAR auth)
         		3.) UI needs to prepare at least 4096bytes to get the results
     ==========================================================================
 */
-#define	LINE_LEN	(4+33+20+23+9+9+7+3)	/* Channel+SSID+Bssid+Security+Signal+WiressMode+ExtCh+NetworkType*/
+#define	LINE_LEN	(4+67+20+23+9+9+7+3+1)	/* Channel+SSID+Bssid+Security+Signal+WiressMode+ExtCh+NetworkType*/
 
 #ifdef CONFIG_STA_SUPPORT
 #ifdef WSC_STA_SUPPORT
@@ -3496,7 +3496,7 @@ VOID	RTMPCommSiteSurveyData(
 	INT         Rssi = 0;
 	UINT        Rssi_Quality = 0;
 	NDIS_802_11_NETWORK_TYPE    wireless_mode;
-	CHAR		Ssid[MAX_LEN_OF_SSID +1];
+	CHAR		Ssid[2 * MAX_LEN_OF_SSID + 3];
 	STRING		SecurityStr[32] = {0};
 	NDIS_802_11_ENCRYPTION_STATUS	ap_cipher = Ndis802_11EncryptionDisabled;
 	NDIS_802_11_AUTHENTICATION_MODE	ap_auth_mode = Ndis802_11AuthModeOpen;
@@ -3506,7 +3506,7 @@ VOID	RTMPCommSiteSurveyData(
 
 
 		/*SSID*/
-	NdisZeroMemory(Ssid, (MAX_LEN_OF_SSID +1));
+	NdisZeroMemory(Ssid, sizeof(Ssid));
 	if (RTMPCheckStrPrintAble((PCHAR)pBss->Ssid, pBss->SsidLen))
 		NdisMoveMemory(Ssid, pBss->Ssid, pBss->SsidLen);
 	else
@@ -3675,6 +3675,58 @@ VOID	RTMPCommSiteSurveyData(
 }
 
 #if defined (AP_SCAN_SUPPORT) || defined (CONFIG_STA_SUPPORT)
+#if defined(APCLI_SUPPORT) && defined(APCLI_AUTO_CONNECT_SUPPORT)
+#include "ykl1_recovery.h"
+/* Unlike the legacy text survey, this query never sleeps or formats SSIDs.
+ * Start uses a full directed scan, not the AP's partial/improved scan path. */
+static VOID Ykl1RecoverySurvey(PRTMP_ADAPTER pAd, RTMP_IOCTL_INPUT_STRUCT *wrq)
+{
+ struct yk_scan q;
+ POS_COOKIE obj = (POS_COOKIE)pAd->OS_Cookie;
+ PAPCLI_STRUCT cli;
+ unsigned i;
+ wrq->u.data.length = (wrq->u.data.length == sizeof(q)) ? sizeof(q) : 0;
+ if (!wrq->u.data.length || obj->ioctl_if_type != INT_APCLI ||
+     obj->ioctl_if >= MAX_APCLI_NUM) goto fail;
+ if (copy_from_user(&q, wrq->u.data.pointer, sizeof(q))) goto fail;
+ if (q.version != YK_RECOVERY_VERSION || !q.ssid_len || q.ssid_len > 32 ||
+     (q.action != YK_SCAN_QUERY && q.action != YK_SCAN_START)) goto fail;
+ cli = &pAd->ApCfg.ApCliTab[obj->ioctl_if];
+ q.scanning = ApScanRunning(pAd);
+ q.accepted = q.found = q.preferred_seen = q.channel = 0;
+ NdisZeroMemory(q.bssid, 6);
+ if (q.action == YK_SCAN_START) {
+  NDIS_802_11_SSID ssid;
+  if (!q.scanning && !pAd->ApCfg.ApCliAutoConnectRunning &&
+      RTMP_TEST_FLAG(pAd, fRTMP_ADAPTER_INTERRUPT_IN_USE)) {
+   NdisZeroMemory(&ssid, sizeof(ssid));
+   ssid.SsidLength = q.ssid_len;
+   NdisCopyMemory(ssid.Ssid, q.ssid, q.ssid_len);
+   pAd->ApCfg.bImprovedScan = FALSE;
+   ApSiteSurvey(pAd, &ssid, SCAN_ACTIVE, FALSE);
+   q.serial = pAd->ApCfg.Ykl1SurveySerial;
+   q.scanning = ApScanRunning(pAd);
+   q.accepted = q.scanning;
+  }
+ } else if (q.serial != pAd->ApCfg.Ykl1SurveySerial) {
+  goto fail; /* stale or replaced scan */
+ } else if (!q.scanning) {
+  for (i = 0; i < pAd->ScanTab.BssNr; i++) {
+   PBSS_ENTRY b = &pAd->ScanTab.BssEntry[i];
+   int compatible = ApcliCompareAuthEncryp(cli, b->AuthMode, b->AuthModeAux,
+                         b->WepStatus, b->WPA) ||
+                    ApcliCompareAuthEncryp(cli, b->AuthMode, b->AuthModeAux,
+                         b->WepStatus, b->WPA2);
+   yk_consider(&q, b->Channel, b->Ssid, b->SsidLen, b->Bssid, b->Rssi, compatible);
+  }
+ }
+ if (copy_to_user(wrq->u.data.pointer, &q, sizeof(q))) goto fail;
+ return;
+fail:
+ wrq->u.data.length = 0;
+}
+#endif
+
 VOID RTMPIoctlGetSiteSurvey(
 	IN	PRTMP_ADAPTER	pAdapter, 
 	IN	RTMP_IOCTL_INPUT_STRUCT	*wrq)
@@ -3687,13 +3739,17 @@ VOID RTMPIoctlGetSiteSurvey(
 	PBSS_ENTRY	pBss;
 	UINT32 TotalLen, BufLen = IW_SCAN_MAX_DATA;
 	BSS_TABLE *pScanTab;
+#if defined(APCLI_SUPPORT) && defined(APCLI_AUTO_CONNECT_SUPPORT)
+	if (wrq->u.data.flags == YK_RECOVERY_FLAG) {
+		Ykl1RecoverySurvey(pAdapter, wrq);
+		return;
+	}
+#endif
 	pScanTab = &pAdapter->ScanTab;
 
-#ifdef CONFIG_STA_SUPPORT
-#ifdef WSC_STA_SUPPORT
+#ifdef WSC_INCLUDED
 	max_len += WPS_LINE_LEN;
-#endif /* WSC_STA_SUPPORT */
-#endif /* CONFIG_STA_SUPPORT */
+#endif
 
 	TotalLen = sizeof(CHAR)*((MAX_LEN_OF_BSS_TABLE)*max_len) + 100;
 
@@ -3702,6 +3758,11 @@ VOID RTMPIoctlGetSiteSurvey(
 	else
 		BufLen = wrq->u.data.length;
 
+	if (BufLen > TotalLen) BufLen = TotalLen;
+	if (BufLen < max_len + 1) {
+		wrq->u.data.length = 0;
+		return;
+	}
 	os_alloc_mem(NULL, (PUCHAR *)&msg, TotalLen);
 
 	if (msg == NULL)
@@ -3740,7 +3801,7 @@ VOID RTMPIoctlGetSiteSurvey(
 		if( pBss->Channel==0)
 			break;
 
-		if((strlen(msg)+100 ) >= BufLen)
+		if ((strlen(msg) + max_len) >= BufLen)
 			break;
 
 

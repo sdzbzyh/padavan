@@ -1,0 +1,73 @@
+# YK-L1 disconnect recovery build
+
+## Why this is a new backend
+
+The fixed-channel baseline cannot follow an unmanaged upstream AP that changes
+channels. The Web UI's AP channel=auto is not STA channel-follow. The previous
+legacy ApCliAutoConnect backend associated but failed data-plane tests; this
+build leaves it disabled and does not call it to start or finish a connection.
+
+A supervised rc worker (`/sbin/ykl1_recover`) replaces that backend. It is enabled
+by CONFIG_FIRMWARE_YKL1_RECOVERY=y in the private bridge template, even on upgrade
+with old NVRAM. No factory reset or post-flash manual script installation is needed.
+Do not combine it with CONFIG_FIRMWARE_YKL1_AUTOCONNECT_EXPERIMENTAL=y.
+
+## State and timing
+
+1. Allow 45 seconds after worker startup for the ordinary fixed-channel join.
+2. Poll the driver's association state every 5 seconds; three failed polls and
+   expiry of the grace/hold timer are required before scanning.
+3. Disable legacy auto-connect and the client; start a full directed SSID scan.
+4. Wait for completion, at most 30 seconds. The versioned byte-only ioctl reports
+   raw SSID/BSSID/channel/security-filtered candidate selection. It does not format
+   a text table or return keys. A scan serial rejects results replaced by another
+   scan. No kernel sleeps are needed by this private query.
+5. Prefer the configured BSSID regardless of RSSI. Only after three completed
+   scans missing it may a compatible exact-SSID fallback be selected. A visible
+   preferred BSSID with wrong security is not absence. Existing credentials remain.
+6. After scanning, from userspace always perform client disable -> Channel=actual
+   -> BSSID=selected -> client enable, including when the channel has not changed.
+   This follows the successful manual reinitialization sequence, outside the
+   driver's scan-completion callback. Allow 60 seconds for association/authentication.
+7. Retry with 10,20,40,80,120-second capped backoff; reset on association. Normal
+   links are not scanned, ping-policed or periodically forced back to the preferred
+   BSSID. If a fallback later disconnects, selection starts with the preference again.
+
+These are scheduling bounds, not a guarantee of recovery within a fixed time:
+RF conditions, authentication and the driver's own beacon-loss detection add delay.
+A reported association is not a complete IPv4/IPv6 or PCDN inbound acceptance test.
+
+## Safety and preserved behavior
+
+- No NVRAM commit/write on reconnect; the successful runtime channel is not flashed
+  repeatedly. Startup initially uses the saved/default channel, then recovers if needed.
+- No bridge membership, management IP, NAT, DHCP, RA/DHCPv6, MAC or USB changes.
+- ra0/ra1 are not brought up. This is STA scanning, not provisioning an AP.
+- Mode/radio/interface and configured SSID/preference are rechecked before apply.
+- Failed scans/commands re-enable the client if configuration is unchanged; radio
+  shutdown cancels the worker. Singleton flock plus watchdog supervision avoids
+  two workers. Signal cancellation prevents later setting commands.
+- `nvram set ykl1_recovery=0; nvram commit` disables future recovery. It is not a
+  request to bring an AP up or to change management connectivity.
+- Status: `cat /tmp/ykl1-recovery.status`; events appear under `YK-L1 recovery` in
+  `/tmp/syslog.log`. No SSID/PSK is printed by the worker.
+
+The legacy text-survey path also had an independently confirmed overflow: a
+32-byte SSID can produce 66 printable hex characters but its scratch buffer had
+33 bytes. Buffer and per-row/caller-capacity sizing are corrected. This is not
+claimed to be the proven cause of the earlier auto-connect data failure.
+
+## Validation / acceptance
+
+Host tests compile the actual worker (router API declarations mocked), driver
+adapter, shared candidate selector and scheduler. Test preference ordering,
+security/SSID rejection, Unicode/maximum length, scan replacement, ABI/bounds,
+startup grace, disconnect debounce, healthy-link suppression and capped backoff.
+CI must cross-compile both rc and the proprietary driver, run regressions, inspect
+image CRC/layout and generate a `profile=recovery` manifest.
+
+Hardware still required: upgrade retaining settings, boot with AP already on a
+new channel, change channel while connected, AP absent/reappears, fallback with
+same SSID, and IPv4 DHCP/public IPv6/inbound business after each recovery. A passing
+build does not prove these tests. Do not intentionally cut the only remote access
+path to test. Keep the prior fixed-channel image/config as rollback.

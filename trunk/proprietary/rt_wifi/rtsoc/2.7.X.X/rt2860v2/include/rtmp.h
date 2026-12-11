@@ -2944,6 +2944,10 @@ typedef struct _APCLI_STRUCT {
 	UCHAR CfgSsidLen;
 	CHAR CfgSsid[MAX_LEN_OF_SSID];
 	UCHAR CfgApCliBssid[ETH_LENGTH_OF_ADDRESS];
+#ifdef APCLI_AUTO_CONNECT_SUPPORT
+	/* User constraint; automatic candidate selection must never overwrite it. */
+	UCHAR AutoConnectBssid[ETH_LENGTH_OF_ADDRESS];
+#endif
 	UCHAR CurrentAddress[ETH_LENGTH_OF_ADDRESS];
 
 	ULONG ApCliRcvBeaconTime;
@@ -3068,6 +3072,7 @@ typedef struct _AP_ADMIN_CONFIG {
 #ifdef APCLI_SUPPORT
 	UCHAR ApCliInfRunned;	/* Number of  ApClient interface which was running. value from 0 to MAX_APCLI_INTERFACE */
 	BOOLEAN FlgApCliIsUapsdInfoUpdated;
+	UCHAR Ykl1SurveySerial; /* invalidates a recovery query when another scan starts */
 	APCLI_STRUCT ApCliTab[MAX_APCLI_NUM];	/*AP-client */
 #ifdef APCLI_AUTO_CONNECT_SUPPORT
 	BOOLEAN		ApCliAutoConnectRunning;

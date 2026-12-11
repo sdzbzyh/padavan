@@ -1,0 +1,31 @@
+{
+  "source_commit": "518ef4f4cd1eb01555373f49e9c386e72983a0f3",
+  "checksums_match_uploaded_SHA256SUMS": true,
+  "partitions": {
+    "u-boot.bin": {
+      "size": 196608,
+      "sha256": "332ea16c2146c6e8f298ba1e3b2adaa3ae42f6107cdb7613e33fd55f64edeec4"
+    },
+    "u-boot-env.bin": {
+      "size": 65536,
+      "sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063"
+    },
+    "factory.bin": {
+      "size": 65536,
+      "sha256": "39bffae3e83d81ac797ad9622ede3ae08985693541684338bcad633d9415eb30"
+    }
+  },
+  "bootloader": {
+    "family": "Breed",
+    "version_string": "Version 1.1 (r1337)",
+    "build_string": "2021-12-15 [git-f9b74d0]",
+    "lzma_offset": 10352,
+    "decompressed_size": 281515,
+    "lzma_stream_complete": true,
+    "uimage_support_string_present": true,
+    "board_string_present": true
+  },
+  "u_boot_env_entirely_erased_ff": true,
+  "hardware_boot_verified": false,
+  "automatic_rollback_available": false
+}

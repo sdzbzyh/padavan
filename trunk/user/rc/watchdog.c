@@ -1140,6 +1140,10 @@ watchdog_on_timer(void)
 	/* check for time-dependent services */
 	svc_timecheck();
 
+#if defined(USE_YKL1_RECOVERY)
+	start_ykl1_recovery();
+#endif
+
 	/* http server check */
 	httpd_process_check();
 

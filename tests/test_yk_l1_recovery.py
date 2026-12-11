@@ -1,0 +1,168 @@
+"""Compile the shared selection/scheduling code and the actual worker on the host."""
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+DRIVER = ROOT / 'trunk/proprietary/rt_wifi/rtsoc/2.7.X.X/rt2860v2'
+RC = ROOT / 'trunk/user/rc'
+
+
+class RecoveryTests(unittest.TestCase):
+    def compile_run(self, program, extra=()):
+        with tempfile.TemporaryDirectory() as tmp:
+            src, exe = Path(tmp) / 'test.c', Path(tmp) / 'test'
+            src.write_text(program)
+            subprocess.run(['cc', '-std=gnu99', '-Wall', '-Wextra', '-Werror',
+                            '-I'+str(DRIVER / 'include'), '-I'+str(RC),
+                            *extra, str(src), '-o', str(exe)], check=True)
+            subprocess.run([str(exe)], check=True)
+
+    def test_candidate_and_retry_policy(self):
+        self.compile_run(r'''
+#include <assert.h>
+#include <string.h>
+#include "ykl1_recovery.h"
+#include "ykl1_recover_policy.h"
+int main(void) {
+ struct yk_scan q, original;
+ struct yk_policy p = {0,0,0,45};
+ unsigned char pref[6] = {2,1,2,3,4,5}, other[6] = {2,1,2,3,4,6};
+ unsigned i;
+ memset(&q,0,sizeof(q)); q.ssid_len=3; memcpy(q.ssid,"abc",3);
+ memcpy(q.preferred,pref,6); original=q;
+ yk_consider(&q,11,(unsigned char*)"abc",3,other,-30,1);
+ assert(!q.found); /* no fallback until policy permits it */
+ q.allow_fallback=1;
+ yk_consider(&q,11,(unsigned char*)"abc",3,other,-30,1);
+ assert(q.found && q.channel==11);
+ yk_consider(&q,6,(unsigned char*)"abc",3,pref,-80,1);
+ assert(q.preferred_seen && q.channel==6 && yk_equal(q.bssid,pref,6));
+ yk_consider(&q,11,(unsigned char*)"abc",3,other,-20,1);
+ assert(q.channel==6); /* stronger fallback cannot replace preferred */
+ q=original; q.allow_fallback=1;
+ yk_consider(&q,11,(unsigned char*)"abc",3,other,-30,1);
+ yk_consider(&q,4,(unsigned char*)"abc",3,pref,-80,0);
+ assert(q.preferred_seen && !q.found); /* auth mismatch is not absence */
+ q=original; q.allow_fallback=1;
+ yk_consider(&q,4,(unsigned char*)"abcd",4,other,-30,1); assert(!q.found);
+ yk_consider(&q,0,(unsigned char*)"abc",3,other,-30,1); assert(!q.found);
+ yk_consider(&q,15,(unsigned char*)"abc",3,other,-30,1); assert(!q.found);
+ memset(q.ssid,0xe9,32); q.ssid_len=32;
+ yk_consider(&q,13,q.ssid,32,other,-40,1); assert(q.found && q.channel==13);
+ assert(!yk_due(&p,5,1,0)); assert(!yk_due(&p,10,1,0));
+ assert(!yk_due(&p,15,1,0)); assert(yk_due(&p,45,1,0));
+ yk_failed(&p,45); assert(p.next==55);
+ yk_failed(&p,55); assert(p.next==75);
+ for(i=0;i<20;i++) yk_failed(&p,100);
+ assert(p.next==220 && p.failures==5);
+ assert(!yk_due(&p,300,1,1) && !p.failures && !p.down);
+ assert(!yk_due(&p,305,1,0)); assert(!yk_due(&p,310,1,0));
+ assert(yk_due(&p,315,1,0));
+ assert(!yk_due(&p,400,0,0) && !p.down); /* disabled never scans */
+ return 0;
+}
+''')
+
+    def test_worker_compiles_with_target_interfaces(self):
+        # Compile the complete production worker; only router-library declarations
+        # are replaced. This is a host syntax/interface check, not a hardware test.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            (tmp / 'iwlib.h').write_text('#include <linux/wireless.h>\n')
+            (tmp / 'ralink_priv.h').write_text('#define RTPRIV_IOCTL_SET (SIOCIWFIRSTPRIV+2)\n#define RTPRIV_IOCTL_GSITESURVEY (SIOCIWFIRSTPRIV+13)\n')
+            (tmp / 'mock_rc.h').write_text('''
+#define IFNAME_2G_APCLI "apcli0"
+int get_ap_mode(void);
+int nvram_get_int(const char *);
+int nvram_match(const char *, const char *);
+char *nvram_safe_get(const char *);
+int is_interface_up(const char *);
+int pids(const char *);
+int eval(const char *);
+int get_apcli_connected(const char *);
+void logmessage(const char *, const char *, ...);
+''')
+            src = tmp / 'worker.c'
+            src.write_text((RC / 'ykl1_recover.c').read_text().replace('"rc.h"', '"mock_rc.h"'))
+            subprocess.run(['cc', '-std=gnu99', '-Wall', '-Wextra', '-Werror',
+                            '-DUSE_YKL1_RECOVERY', '-I'+str(tmp), '-I'+str(RC),
+                            '-I'+str(DRIVER / 'include'), '-c', str(src), '-o', str(tmp/'worker.o')], check=True)
+
+    def test_no_persistent_mutations(self):
+        worker = (RC / 'ykl1_recover.c').read_text()
+        for forbidden in ('nvram_set', 'nvram_commit', 'system(', 'doSystem(', 'ping ', 'brctl ', 'ifconfig '):
+            self.assertNotIn(forbidden, worker)
+        self.assertIn('unchanged(&cfg)', worker)
+        self.assertIn('policy.misses >= 2', worker)
+        self.assertIn('flock(lock, LOCK_EX | LOCK_NB)', worker)
+        self.assertIn('set_value(fd, "Channel", channel)', worker)
+        self.assertNotIn('get_site_survey', worker)  # no text parsing
+
+    def test_actual_driver_binary_adapter(self):
+        source = (DRIVER / 'common/cmm_info.c').read_text()
+        helper = 'static VOID Ykl1RecoverySurvey(' + source.split('static VOID Ykl1RecoverySurvey(', 1)[1].split('\n#endif', 1)[0]
+        self.compile_run(r'''
+#include <assert.h>
+#include <string.h>
+#include "ykl1_recovery.h"
+#define VOID void
+#define MAX_APCLI_NUM 1
+#define INT_APCLI 7
+#define FALSE 0
+#define SCAN_ACTIVE 1
+#define fRTMP_ADAPTER_INTERRUPT_IN_USE 1
+#define RTMP_TEST_FLAG(a,b) ((void)(b), (a)->up)
+#define NdisZeroMemory(a,n) memset(a,0,n)
+#define NdisCopyMemory(a,b,n) memcpy(a,b,n)
+#define copy_from_user(a,b,n) (memcpy(a,b,n),0)
+#define copy_to_user(a,b,n) (memcpy(a,b,n),0)
+typedef struct {unsigned ioctl_if_type, ioctl_if;} COOKIE, *POS_COOKIE;
+typedef struct {int dummy;} CLI, *PAPCLI_STRUCT;
+typedef struct {unsigned SsidLength; unsigned char Ssid[32];} NDIS_802_11_SSID;
+typedef struct {unsigned char Channel,Ssid[32],SsidLen,Bssid[6];signed char Rssi;
+ int AuthMode,AuthModeAux,WepStatus,WPA,WPA2;} BSS, *PBSS_ENTRY;
+typedef struct {void *OS_Cookie; int scanning,up;
+ struct {CLI ApCliTab[1];int ApCliAutoConnectRunning,bImprovedScan;unsigned char Ykl1SurveySerial;} ApCfg;
+ struct {unsigned BssNr; BSS BssEntry[3];} ScanTab;} ADAPTER, *PRTMP_ADAPTER;
+typedef struct {union {struct {unsigned length,flags;void *pointer;} data;} u;} RTMP_IOCTL_INPUT_STRUCT;
+static int ApScanRunning(ADAPTER *a) {return a->scanning;}
+static void ApSiteSurvey(ADAPTER *a, NDIS_802_11_SSID *s, int type, int sel) {
+ assert(s->SsidLength==3 && !memcmp(s->Ssid,"abc",3)); assert(type==SCAN_ACTIVE && !sel);
+ a->scanning=1; a->ApCfg.Ykl1SurveySerial++; a->ScanTab.BssNr=0;
+}
+static int ApcliCompareAuthEncryp(CLI *c,int auth,int aux,int enc,int wpa) {
+ (void)c;(void)auth;(void)aux;(void)enc;return wpa;
+}
+HELPER
+int main(void) {
+ COOKIE cookie={INT_APCLI,0}; ADAPTER a; struct yk_scan q;
+ RTMP_IOCTL_INPUT_STRUCT wrq;
+ memset(&a,0,sizeof(a)); a.OS_Cookie=&cookie; a.up=1;
+ memset(&q,0,sizeof(q)); q.version=1;q.ssid_len=3;memcpy(q.ssid,"abc",3);
+ q.action=YK_SCAN_START;
+ memset(&wrq,0,sizeof(wrq));wrq.u.data.pointer=&q;wrq.u.data.length=sizeof(q);
+ Ykl1RecoverySurvey(&a,&wrq);
+ assert(q.accepted && q.scanning && q.serial==1 && !a.ApCfg.bImprovedScan);
+ q.action=YK_SCAN_QUERY; Ykl1RecoverySurvey(&a,&wrq); assert(q.scanning && !q.found);
+ a.scanning=0; a.ScanTab.BssNr=1;
+ a.ScanTab.BssEntry[0].Channel=11; a.ScanTab.BssEntry[0].SsidLen=3;
+ memcpy(a.ScanTab.BssEntry[0].Ssid,"abc",3);a.ScanTab.BssEntry[0].WPA2=1;
+ a.ScanTab.BssEntry[0].Bssid[0]=2;
+ Ykl1RecoverySurvey(&a,&wrq);assert(q.found && q.channel==11 && !q.scanning);
+ a.ApCfg.Ykl1SurveySerial++;
+ Ykl1RecoverySurvey(&a,&wrq);assert(!wrq.u.data.length); /* stale scan */
+ wrq.u.data.length=sizeof(q);q.action=YK_SCAN_START;q.version=9;
+ Ykl1RecoverySurvey(&a,&wrq);assert(!wrq.u.data.length); /* unknown ABI */
+ wrq.u.data.length=sizeof(q);q.version=1;q.ssid_len=33;
+ Ykl1RecoverySurvey(&a,&wrq);assert(!wrq.u.data.length); /* bad bounds */
+ return 0;
+}
+'''.replace('HELPER', helper))
+
+    def test_legacy_unicode_format_buffer(self):
+        source = (DRIVER / 'common/cmm_info.c').read_text()
+        self.assertIn('Ssid[2 * MAX_LEN_OF_SSID + 3]', source)
+        self.assertIn('if ((strlen(msg) + max_len) >= BufLen)', source)
+        self.assertIn('if (BufLen < max_len + 1)', source)

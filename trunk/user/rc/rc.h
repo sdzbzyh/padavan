@@ -717,6 +717,8 @@ int getPIN(void);
 int setPIN(const char *pin);
 int getBootVer(void);
 int get_apcli_connected(const char *ifname);
+int ykl1_recover_main(int argc, char **argv);
+void start_ykl1_recovery(void);
 int check_regspec_code(const char *spec);
 
 /* watchdog.c */
