@@ -24,6 +24,11 @@ on:
         required: false
         type: string
         default: ''
+      diagnose_run:
+        description: 'Read failed run logs on a runner and expose actionable diagnostics only'
+        required: false
+        type: string
+        default: ''
       bake_ykl1_uplink:
         description: 'Bake the uploaded YK-L1 uplink into the private image (artifact contains Wi-Fi credentials)'
         required: false
@@ -76,7 +81,7 @@ jobs:
   resolve-boards:
     name: Resolve board list
     runs-on: ubuntu-22.04
-    if: github.event_name == 'workflow_dispatch' && inputs.inspect_run == ''
+    if: github.event_name == 'workflow_dispatch' && inputs.inspect_run == '' && inputs.diagnose_run == ''
     outputs:
       boards: ${{ steps.resolve.outputs.boards }}
       config: ${{ steps.resolve.outputs.config }}
@@ -156,7 +161,7 @@ jobs:
   build-image:
     name: Build container image
     runs-on: ubuntu-22.04
-    if: github.event_name == 'workflow_dispatch' && inputs.inspect_run == ''
+    if: github.event_name == 'workflow_dispatch' && inputs.inspect_run == '' && inputs.diagnose_run == ''
     permissions:
       contents: read
       packages: write
@@ -178,7 +183,7 @@ jobs:
   build-toolchain:
     name: Build cross toolchain
     runs-on: ubuntu-22.04
-    if: github.event_name == 'workflow_dispatch' && inputs.inspect_run == ''
+    if: github.event_name == 'workflow_dispatch' && inputs.inspect_run == '' && inputs.diagnose_run == ''
     permissions:
       contents: read
       actions: write
@@ -223,7 +228,7 @@ jobs:
   build-firmware:
     name: Build firmware (${{ matrix.board }})
     runs-on: ubuntu-22.04
-    if: github.event_name == 'workflow_dispatch' && inputs.inspect_run == ''
+    if: github.event_name == 'workflow_dispatch' && inputs.inspect_run == '' && inputs.diagnose_run == ''
     permissions:
       contents: read
       actions: write
@@ -314,15 +319,7 @@ jobs:
           result=${PIPESTATUS[0]}
           set -e
           if [ "$result" -ne 0 ]; then
-            python3 - <<'PYCODE'
-          import os, re
-          from pathlib import Path
-          lines = (Path(os.environ['RUNNER_TEMP']) / 'firmware-build.log').read_text(errors='replace').splitlines()
-          errors = [line for line in lines if re.search(r'error:|undefined reference|\*\*\*|No such file', line)]
-          for line in errors[-20:]:
-              text = line.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
-              print('::error title=Target build diagnostic::' + text)
-          PYCODE
+            python3 ../tools/yk_l1_build_diagnostics.py "$RUNNER_TEMP/firmware-build.log"
             exit "$result"
           fi
           echo "[$(date -u '+%H:%M:%S')] firmware build done"
@@ -435,3 +432,31 @@ jobs:
           path: ${{ runner.temp }}/yk-l1-inspected-private.tar.gz
           retention-days: 1
           if-no-files-found: error
+
+  diagnose-ykl1:
+    name: Review failed YK-L1 build
+    if: github.event_name == 'workflow_dispatch' && inputs.diagnose_run != ''
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read source run and report compilation errors
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ inputs.diagnose_run }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_RUN" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" > "$RUNNER_TEMP/source-run.json"
+          python3 - <<'PYCODE'
+          import json, os
+          from pathlib import Path
+          run = json.loads((Path(os.environ['RUNNER_TEMP']) / 'source-run.json').read_text())
+          assert run['head_repository']['full_name'] == os.environ['GITHUB_REPOSITORY']
+          assert run['head_branch'] == os.environ['GITHUB_REF_NAME']
+          assert run['conclusion'] == 'failure'
+          PYCODE
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN/logs" > "$RUNNER_TEMP/failed-logs.zip"
+          python3 tools/yk_l1_build_diagnostics.py "$RUNNER_TEMP/failed-logs.zip"
