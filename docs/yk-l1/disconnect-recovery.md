@@ -98,3 +98,29 @@ strip echoed workflow commands, and can inspect a previous failed run's logs on 
 runner. The recovery manifest additionally requires a real ykl1_recover -> rc
 symlink and MIPS ELF rc containing the backend in the final rootfs, preventing a
 successful image build from silently omitting the worker.
+
+## Hardware failure on 9a3747a and scan acceptance follow-up
+
+User tested boot with stored channel 12 while upstream was on 7. After more than
+three minutes there was no association. The running worker logged repeated
+`scan-not-started`; changing only the channel to 7 and applying connected. This
+invalidates automatic-recovery acceptance for that image, despite successful
+compilation and image inspection. Current healthy channel 7 must not be disrupted
+just to reproduce this remotely.
+
+Review found a concrete asynchronous handshake bug: ApSiteSurvey enqueues a scan
+and calls MlmeHandler, but MlmeHandler returns immediately if another handler is
+already running. The old binary ioctl treated ApScanRunning() immediately after
+that call as the acceptance result. An accepted, not-yet-dispatched request could
+therefore be reported as rejected, followed by premature client re-enabling.
+ApSiteSurvey now returns actual enqueue success, and a pending flag prevents
+queries from interpreting the old cache as a completed scan before dispatch.
+Queue refusal is explicitly rejected. Regression tests execute the production
+ApSiteSurvey with deferred dispatch and queue failure, in addition to the binary
+adapter tests. This is a demonstrated code defect, not yet proof of the cause of
+the user's repeated scan refusals.
+
+Diagnostic additions report ioctl errno, ABI length mismatch, and driver refusal
+conditions (scan busy, auto-connect running, interrupt readiness and MLME state).
+A successful build of this follow-up still requires hardware confirmation; if
+refusals remain, these diagnostics distinguish them without another blind patch.

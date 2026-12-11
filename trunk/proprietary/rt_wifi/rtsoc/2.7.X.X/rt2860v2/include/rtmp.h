@@ -3073,6 +3073,7 @@ typedef struct _AP_ADMIN_CONFIG {
 	UCHAR ApCliInfRunned;	/* Number of  ApClient interface which was running. value from 0 to MAX_APCLI_INTERFACE */
 	BOOLEAN FlgApCliIsUapsdInfoUpdated;
 	UCHAR Ykl1SurveySerial; /* invalidates a recovery query when another scan starts */
+	BOOLEAN Ykl1SurveyPending; /* accepted by MLME, not yet dispatched */
 	APCLI_STRUCT ApCliTab[MAX_APCLI_NUM];	/*AP-client */
 #ifdef APCLI_AUTO_CONNECT_SUPPORT
 	BOOLEAN		ApCliAutoConnectRunning;

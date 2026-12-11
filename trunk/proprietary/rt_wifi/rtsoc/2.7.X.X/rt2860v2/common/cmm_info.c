@@ -3692,7 +3692,7 @@ static VOID Ykl1RecoverySurvey(PRTMP_ADAPTER pAd, RTMP_IOCTL_INPUT_STRUCT *wrq)
  if (q.version != YK_RECOVERY_VERSION || !q.ssid_len || q.ssid_len > 32 ||
      (q.action != YK_SCAN_QUERY && q.action != YK_SCAN_START)) goto fail;
  cli = &pAd->ApCfg.ApCliTab[obj->ioctl_if];
- q.scanning = ApScanRunning(pAd);
+ q.scanning = pAd->ApCfg.Ykl1SurveyPending || ApScanRunning(pAd);
  q.accepted = q.found = q.preferred_seen = q.channel = 0;
  NdisZeroMemory(q.bssid, 6);
  if (q.action == YK_SCAN_START) {
@@ -3703,11 +3703,17 @@ static VOID Ykl1RecoverySurvey(PRTMP_ADAPTER pAd, RTMP_IOCTL_INPUT_STRUCT *wrq)
    ssid.SsidLength = q.ssid_len;
    NdisCopyMemory(ssid.Ssid, q.ssid, q.ssid_len);
    pAd->ApCfg.bImprovedScan = FALSE;
-   ApSiteSurvey(pAd, &ssid, SCAN_ACTIVE, FALSE);
+   q.accepted = ApSiteSurvey(pAd, &ssid, SCAN_ACTIVE, FALSE);
    q.serial = pAd->ApCfg.Ykl1SurveySerial;
-   q.scanning = ApScanRunning(pAd);
-   q.accepted = q.scanning;
+   q.scanning = pAd->ApCfg.Ykl1SurveyPending || ApScanRunning(pAd);
+   /* Acceptance is queue insertion, not synchronous state-machine dispatch. */
   }
+  if (!q.accepted)
+   printk("YK-L1 recovery: scan-rejected scanning=%u auto=%u irq=%u state=%u serial=%u\n",
+    (unsigned)ApScanRunning(pAd), (unsigned)pAd->ApCfg.ApCliAutoConnectRunning,
+    (unsigned)!!RTMP_TEST_FLAG(pAd, fRTMP_ADAPTER_INTERRUPT_IN_USE),
+    (unsigned)pAd->Mlme.ApSyncMachine.CurrState,
+    (unsigned)pAd->ApCfg.Ykl1SurveySerial);
  } else if (q.serial != pAd->ApCfg.Ykl1SurveySerial) {
   goto fail; /* stale or replaced scan */
  } else if (!q.scanning) {
@@ -3723,6 +3729,9 @@ static VOID Ykl1RecoverySurvey(PRTMP_ADAPTER pAd, RTMP_IOCTL_INPUT_STRUCT *wrq)
  if (copy_to_user(wrq->u.data.pointer, &q, sizeof(q))) goto fail;
  return;
 fail:
+ printk("YK-L1 recovery: scan-abi-rejected length=%u expected=%u type=%u index=%u\n",
+  (unsigned)wrq->u.data.length, (unsigned)sizeof(q),
+  (unsigned)obj->ioctl_if_type, (unsigned)obj->ioctl_if);
  wrq->u.data.length = 0;
 }
 #endif

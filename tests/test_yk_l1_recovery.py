@@ -111,6 +111,8 @@ void logmessage(const char *, const char *, ...);
 /* The proprietary driver redefines __inline this way. */
 #define __inline static inline
 #include "ykl1_recovery.h"
+#include <stdio.h>
+#define printk printf
 #define VOID void
 #define MAX_APCLI_NUM 1
 #define INT_APCLI 7
@@ -128,13 +130,17 @@ typedef struct {unsigned SsidLength; unsigned char Ssid[32];} NDIS_802_11_SSID;
 typedef struct {unsigned char Channel,Ssid[32],SsidLen,Bssid[6];signed char Rssi;
  int AuthMode,AuthModeAux,WepStatus,WPA,WPA2;} BSS, *PBSS_ENTRY;
 typedef struct {void *OS_Cookie; int scanning,up;
- struct {CLI ApCliTab[1];int ApCliAutoConnectRunning,bImprovedScan;unsigned char Ykl1SurveySerial;} ApCfg;
+ struct {struct {unsigned CurrState;} ApSyncMachine;} Mlme;
+ struct {CLI ApCliTab[1];int ApCliAutoConnectRunning,bImprovedScan,Ykl1SurveyPending;unsigned char Ykl1SurveySerial;} ApCfg;
  struct {unsigned BssNr; BSS BssEntry[3];} ScanTab;} ADAPTER, *PRTMP_ADAPTER;
 typedef struct {union {struct {unsigned length,flags;void *pointer;} data;} u;} RTMP_IOCTL_INPUT_STRUCT;
 static int ApScanRunning(ADAPTER *a) {return a->scanning;}
-static void ApSiteSurvey(ADAPTER *a, NDIS_802_11_SSID *s, int type, int sel) {
+static int survey_mode=1;
+static int ApSiteSurvey(ADAPTER *a, NDIS_802_11_SSID *s, int type, int sel) {
  assert(s->SsidLength==3 && !memcmp(s->Ssid,"abc",3)); assert(type==SCAN_ACTIVE && !sel);
- a->scanning=1; a->ApCfg.Ykl1SurveySerial++; a->ScanTab.BssNr=0;
+ if (!survey_mode) return 0;
+ a->scanning=(survey_mode==1); a->ApCfg.Ykl1SurveyPending=(survey_mode==2);
+ a->ApCfg.Ykl1SurveySerial++; a->ScanTab.BssNr=0; return 1;
 }
 static int ApcliCompareAuthEncryp(CLI *c,int auth,int aux,int enc,int wpa) {
  (void)c;(void)auth;(void)aux;(void)enc;return wpa;
@@ -155,6 +161,18 @@ int main(void) {
  memcpy(a.ScanTab.BssEntry[0].Ssid,"abc",3);a.ScanTab.BssEntry[0].WPA2=1;
  a.ScanTab.BssEntry[0].Bssid[0]=2;
  Ykl1RecoverySurvey(&a,&wrq);assert(q.found && q.channel==11 && !q.scanning);
+ /* MLME may already be running: enqueue succeeds before dispatch. */
+ survey_mode=2;q.action=YK_SCAN_START;
+ Ykl1RecoverySurvey(&a,&wrq);
+ assert(q.accepted && q.scanning && !a.scanning && a.ApCfg.Ykl1SurveyPending);
+ q.action=YK_SCAN_QUERY;Ykl1RecoverySurvey(&a,&wrq);
+ assert(q.scanning && !q.found); /* no premature cache selection */
+ a.ApCfg.Ykl1SurveyPending=0;a.scanning=1;
+ Ykl1RecoverySurvey(&a,&wrq);assert(q.scanning);
+ a.scanning=0;
+ survey_mode=0;q.action=YK_SCAN_START;
+ Ykl1RecoverySurvey(&a,&wrq);assert(!q.accepted);
+ q.action=YK_SCAN_QUERY;
  a.ApCfg.Ykl1SurveySerial++;
  Ykl1RecoverySurvey(&a,&wrq);assert(!wrq.u.data.length); /* stale scan */
  wrq.u.data.length=sizeof(q);q.action=YK_SCAN_START;q.version=9;
@@ -219,3 +237,55 @@ void logmessage(const char *, const char *, ...);
                             '-DUSE_YKL1_RECOVERY', '-I'+str(tmp), '-I'+str(RC),
                             '-I'+str(DRIVER/'include'), str(tmp/'runtime.c'), '-o', str(exe)], check=True)
             subprocess.run([str(exe)], check=True, timeout=10)
+
+    def test_real_scan_enqueue_acceptance(self):
+        source = (DRIVER / 'ap/ap_sync.c').read_text()
+        scan = source[source.index('BOOLEAN ApSiteSurvey('):source.index('\nBOOLEAN ApScanRunning(')]
+        self.compile_run(r'''
+#include <assert.h>
+#include <string.h>
+#define IN
+#define BOOLEAN int
+#define UCHAR unsigned char
+#define APCLI_SUPPORT
+#define TRUE 1
+#define FALSE 0
+#define MAX_LEN_OF_SSID 32
+#define fRTMP_ADAPTER_BSS_SCAN_IN_PROGRESS 1
+#define AP_SYNC_IDLE 0
+#define BSS_ANY 1
+#define AP_SYNC_STATE_MACHINE 1
+#define APMT2_MLME_SCAN_REQ 1
+#define DBGPRINT(...)
+#define RTMP_TEST_FLAG(a,f) ((void)(f),(a)->busy)
+#define RTMPZeroMemory memset_zero
+#define NdisMoveMemory memcpy
+#define RTMP_MLME_HANDLER(a) ((void)(a)) /* another handler owns dispatch */
+typedef struct {unsigned SsidLength;unsigned char Ssid[32];} SSID,*PNDIS_802_11_SSID;
+typedef struct {unsigned char Ssid[32],SsidLen,BssType,ScanType;} MLME_SCAN_REQ_STRUCT;
+typedef struct {int busy,queued;
+ struct {unsigned char Ykl1SurveySerial;int Ykl1SurveyPending,bAutoChannelAtBootup;} ApCfg;
+ struct {struct {int CurrState;} ApSyncMachine;} Mlme;
+ int ScanTab;} ADAPTER,*PRTMP_ADAPTER;
+static void memset_zero(void *p,unsigned n) {memset(p,0,n);}
+static void AsicDisableSync(ADAPTER *a) {(void)a;}
+static void BssTableInit(int *t) {*t=0;}
+static int queue_ok;
+static int MlmeEnqueue(ADAPTER *a,int machine,int msg,unsigned n,void *data,int priv) {
+ (void)machine;(void)msg;(void)n;(void)data;(void)priv;
+ a->queued=queue_ok;return queue_ok;
+}
+SCAN
+int main(void) {
+ ADAPTER a;SSID s;memset(&a,0,sizeof(a));memset(&s,0,sizeof(s));
+ s.SsidLength=3;memcpy(s.Ssid,"abc",3);
+ queue_ok=1;
+ assert(ApSiteSurvey(&a,&s,1,0));
+ assert(a.queued && a.ApCfg.Ykl1SurveyPending && a.Mlme.ApSyncMachine.CurrState==0);
+ a.ApCfg.Ykl1SurveyPending=0;queue_ok=0;
+ assert(!ApSiteSurvey(&a,&s,1,0) && !a.ApCfg.Ykl1SurveyPending);
+ a.busy=1;queue_ok=1;
+ assert(!ApSiteSurvey(&a,&s,1,0));
+ return 0;
+}
+'''.replace('SCAN\n', scan+'\n'))

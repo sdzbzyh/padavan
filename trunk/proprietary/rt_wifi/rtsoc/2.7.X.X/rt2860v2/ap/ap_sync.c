@@ -1350,6 +1350,9 @@ VOID APMlmeScanReqAction(
 	UCHAR          Ssid[MAX_LEN_OF_SSID], SsidLen, ScanType, BssType, BBPValue = 0;
 	ULONG          Now;
 
+#ifdef APCLI_SUPPORT
+    pAd->ApCfg.Ykl1SurveyPending = FALSE;
+#endif
 	/* Suspend MSDU transmission here */
 	RTMPSuspendMsduTransmission(pAd);
 
@@ -1698,7 +1701,7 @@ VOID APScanCnclAction(
     NOTE:
     ==========================================================================
 */
-VOID ApSiteSurvey(
+BOOLEAN ApSiteSurvey(
 	IN	PRTMP_ADAPTER  		pAd,
 	IN	PNDIS_802_11_SSID	pSsid,
 	IN	UCHAR				ScanType,
@@ -1711,7 +1714,7 @@ VOID ApSiteSurvey(
 		* Still scanning, ignore this scanning.
 		*/
 		DBGPRINT(RT_DEBUG_TRACE, ("ApSiteSurvey:: Scanning now\n"));
-		return;
+		return FALSE;
 	}
 
     AsicDisableSync(pAd);
@@ -1733,8 +1736,18 @@ VOID ApSiteSurvey(
     ScanReq.ScanType = ScanType;
     pAd->ApCfg.bAutoChannelAtBootup = ChannelSel;
     
-    MlmeEnqueue(pAd, AP_SYNC_STATE_MACHINE, APMT2_MLME_SCAN_REQ, sizeof(MLME_SCAN_REQ_STRUCT), &ScanReq, 0);
+#ifdef APCLI_SUPPORT
+    pAd->ApCfg.Ykl1SurveyPending = TRUE;
+#endif
+    if (!MlmeEnqueue(pAd, AP_SYNC_STATE_MACHINE, APMT2_MLME_SCAN_REQ,
+                     sizeof(MLME_SCAN_REQ_STRUCT), &ScanReq, 0)) {
+#ifdef APCLI_SUPPORT
+        pAd->ApCfg.Ykl1SurveyPending = FALSE;
+#endif
+        return FALSE;
+    }
     RTMP_MLME_HANDLER(pAd);
+    return TRUE;
 }
 
 BOOLEAN ApScanRunning(

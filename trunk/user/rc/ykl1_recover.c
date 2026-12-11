@@ -7,6 +7,7 @@
 #include <signal.h>
 #include <fcntl.h>
 #include <ctype.h>
+#include <errno.h>
 #include <sys/file.h>
 #include <sys/ioctl.h>
 #include <sys/sysinfo.h>
@@ -31,8 +32,16 @@ static int request(int fd, int cmd, void *data, unsigned length, unsigned flags)
  memset(&wrq, 0, sizeof(wrq));
  strncpy(wrq.ifr_name, IFNAME_2G_APCLI, IFNAMSIZ - 1);
  wrq.u.data.pointer = data; wrq.u.data.length = length; wrq.u.data.flags = flags;
- if (ioctl(fd, cmd, &wrq) < 0) return -1;
- if (cmd == RTPRIV_IOCTL_GSITESURVEY && wrq.u.data.length != length) return -1;
+ if (ioctl(fd, cmd, &wrq) < 0) {
+  int err = errno;
+  logmessage("YK-L1 recovery", "ioctl-failed cmd=0x%x errno=%d", cmd, err);
+  return -1;
+ }
+ if (cmd == RTPRIV_IOCTL_GSITESURVEY && wrq.u.data.length != length) {
+  logmessage("YK-L1 recovery", "scan-abi-length expected=%u actual=%u",
+             length, (unsigned)wrq.u.data.length);
+  return -1;
+ }
  return 0;
 }
 static int set_value(int fd, const char *key, const char *value)
