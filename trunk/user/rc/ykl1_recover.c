@@ -97,6 +97,11 @@ int ykl1_recover_main(int argc, char **argv)
  (void)argc; (void)argv;
  lock = open("/var/run/ykl1-recovery.lock", O_CREAT | O_RDWR, 0600);
  if (lock < 0) return 1;
+ if (lock < 3) {
+  int high = fcntl(lock, F_DUPFD, 3);
+  close(lock); lock = high;
+  if (lock < 0) return 1;
+ }
  if (flock(lock, LOCK_EX | LOCK_NB) < 0) { close(lock); return 0; }
  if (daemon(0, 0) < 0) { close(lock); return 1; }
  prctl(PR_SET_NAME, "ykl1_recover", 0, 0, 0);

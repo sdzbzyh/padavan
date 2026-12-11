@@ -12,13 +12,13 @@ struct yk_scan {
  unsigned char found, preferred_seen, channel, bssid[6];
  signed char rssi;
 };
-static __inline int yk_equal(const unsigned char *a, const unsigned char *b, unsigned n)
+static inline int yk_equal(const unsigned char *a, const unsigned char *b, unsigned n)
 {
  unsigned i;
  for (i = 0; i < n; i++) if (a[i] != b[i]) return 0;
  return 1;
 }
-static __inline int yk_has_preferred(const struct yk_scan *q)
+static inline int yk_has_preferred(const struct yk_scan *q)
 {
  unsigned i;
  for (i = 0; i < 6; i++) if (q->preferred[i]) return 1;
@@ -26,7 +26,7 @@ static __inline int yk_has_preferred(const struct yk_scan *q)
 }
 /* Order-independent preference: a visible preferred BSSID blocks fallback even
  * when its SSID or security no longer matches. Never downgrade authentication. */
-static __inline void yk_consider(struct yk_scan *q, unsigned channel,
+static inline void yk_consider(struct yk_scan *q, unsigned channel,
  const unsigned char *ssid, unsigned len, const unsigned char *bssid,
  signed char rssi, int compatible)
 {

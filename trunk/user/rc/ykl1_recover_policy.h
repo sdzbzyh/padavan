@@ -4,7 +4,7 @@ struct yk_policy {
  unsigned down, misses, failures;
  unsigned long next;
 };
-static __inline int yk_due(struct yk_policy *p, unsigned long now, int enabled, int linked)
+static inline int yk_due(struct yk_policy *p, unsigned long now, int enabled, int linked)
 {
  if (!enabled || linked) {
   p->down = p->misses = p->failures = 0;
@@ -14,7 +14,7 @@ static __inline int yk_due(struct yk_policy *p, unsigned long now, int enabled, 
  if (p->down < 3) p->down++;
  return p->down >= 3 && now >= p->next;
 }
-static __inline void yk_failed(struct yk_policy *p, unsigned long now)
+static inline void yk_failed(struct yk_policy *p, unsigned long now)
 {
  unsigned delay;
  if (p->failures < 5) p->failures++;

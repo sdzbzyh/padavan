@@ -23,6 +23,8 @@ class RecoveryTests(unittest.TestCase):
         self.compile_run(r'''
 #include <assert.h>
 #include <string.h>
+/* The proprietary driver redefines __inline this way. */
+#define __inline static inline
 #include "ykl1_recovery.h"
 #include "ykl1_recover_policy.h"
 int main(void) {
@@ -106,6 +108,8 @@ void logmessage(const char *, const char *, ...);
         self.compile_run(r'''
 #include <assert.h>
 #include <string.h>
+/* The proprietary driver redefines __inline this way. */
+#define __inline static inline
 #include "ykl1_recovery.h"
 #define VOID void
 #define MAX_APCLI_NUM 1
