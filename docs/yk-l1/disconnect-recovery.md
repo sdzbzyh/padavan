@@ -155,3 +155,24 @@ or treat association as proof of usable forwarding. This startup-order change
 is not hardware validated: do not label its firmware known-good until cold boot,
 wrong-stored-channel recovery, downstream IPv4 and public IPv6 pass on hardware.
 The user's currently working router must not be changed remotely by build jobs.
+
+## Confirmed ioctl marshalling defect after channel-change failure
+
+On cea2e43d6 hardware, with the worker explicitly enabled and a previously healthy
+link, channel-loss recovery repeatedly returned `scan-abi-length expected=55
+actual=0` and the gateway was unreachable. The actual rtsoc 2.7 AP ioctl entry
+allocates an uninitialized local rt_wrq and copies pointer and length from the
+userspace iwreq, but did not copy flags. The binary survey selector 0x594b was
+therefore lost before reaching RTMPIoctlGetSiteSurvey. When the selector does not
+match, the legacy text path rejects a 55-byte buffer and sets length to zero.
+This accounts for the observed result without reaching the binary scan-start
+branch; changing MLME timing cannot repair that marshalling error.
+
+Copy u.data.flags at the real ioctl entry. A new regression executes the exact
+production marshalling statements using Linux iwreq and a poisoned destination,
+checking the recovery selector and ordinary flags. It was run before the fix and
+failed; after the fix it passes. The existing production binary-survey adapter
+harness now also traverses those extracted marshalling statements before scan
+acceptance. This closes the missing wrapper layer in the earlier tests.
+Hardware scanning/reconnection and downstream forwarding must still be retested;
+the boot-first-start anomaly is a separate unresolved acceptance criterion.

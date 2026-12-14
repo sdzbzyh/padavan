@@ -105,6 +105,19 @@ void logmessage(const char *, const char *, ...);
     def test_actual_driver_binary_adapter(self):
         source = (DRIVER / 'common/cmm_info.c').read_text()
         helper = 'static VOID Ykl1RecoverySurvey(' + source.split('static VOID Ykl1RecoverySurvey(', 1)[1].split('\n#endif', 1)[0]
+        entry = (DRIVER/'os/linux/ap_ioctl.c').read_text()
+        start = entry.index('\twrq->u.data.pointer = wrqin->u.data.pointer;')
+        marshalling = entry[start:entry.index('\n\tpIoctlConfig->Status', start)]
+        helper += r"""
+static void through_ioctl(ADAPTER *a, RTMP_IOCTL_INPUT_STRUCT *wrqin) {
+ RTMP_IOCTL_INPUT_STRUCT rt_wrq,*wrq=&rt_wrq;unsigned org_len;
+ memset(&rt_wrq,0xa5,sizeof(rt_wrq));
+MARSHAL
+ if (wrq->u.data.flags==YK_RECOVERY_FLAG) Ykl1RecoverySurvey(a,wrq);
+ else wrq->u.data.length=0; /* legacy text survey cannot fit in 55 bytes */
+ if (wrq->u.data.length!=org_len) wrqin->u.data.length=wrq->u.data.length;
+}
+""".replace('MARSHAL', marshalling)
         self.compile_run(r'''
 #include <assert.h>
 #include <string.h>
@@ -153,7 +166,9 @@ int main(void) {
  memset(&q,0,sizeof(q)); q.version=1;q.ssid_len=3;memcpy(q.ssid,"abc",3);
  q.action=YK_SCAN_START;
  memset(&wrq,0,sizeof(wrq));wrq.u.data.pointer=&q;wrq.u.data.length=sizeof(q);
- Ykl1RecoverySurvey(&a,&wrq);
+ wrq.u.data.flags=YK_RECOVERY_FLAG;
+ through_ioctl(&a,&wrq);
+ assert(wrq.u.data.length==sizeof(q));
  assert(q.accepted && q.scanning && q.serial==1 && !a.ApCfg.bImprovedScan);
  q.action=YK_SCAN_QUERY; Ykl1RecoverySurvey(&a,&wrq); assert(q.scanning && !q.found);
  a.scanning=0; a.ScanTab.BssNr=1;
@@ -352,3 +367,35 @@ int main(void) {
  return 0;
 }
 '''.replace('BODY', body))
+
+    def test_actual_ioctl_request_marshalling_preserves_flags(self):
+        source = (DRIVER/'os/linux/ap_ioctl.c').read_text()
+        start = source.index('\twrq->u.data.pointer = wrqin->u.data.pointer;')
+        end = source.index('\n\tpIoctlConfig->Status', start)
+        marshalling = source[start:end]
+        self.compile_run(r'''
+#include <assert.h>
+#include <string.h>
+#include <linux/wireless.h>
+#include "ykl1_recovery.h"
+/* Exercise the actual production marshalling, not a mock ioctl that skips it. */
+static unsigned forward(struct iwreq *wrqin) {
+ struct iwreq rt_wrq, *wrq=&rt_wrq;
+ unsigned org_len;
+ memset(&rt_wrq,0xa5,sizeof(rt_wrq));
+MARSHAL
+ assert(wrq->u.data.pointer==wrqin->u.data.pointer);
+ assert(org_len==wrqin->u.data.length);
+ return wrq->u.data.flags;
+}
+int main(void) {
+ struct iwreq in;struct yk_scan q;unsigned i;
+ const unsigned flags[]={YK_RECOVERY_FLAG,0,1,0xffff};
+ memset(&in,0,sizeof(in));memset(&q,0,sizeof(q));
+ in.u.data.pointer=&q;in.u.data.length=sizeof(q);
+ for (i=0;i<sizeof(flags)/sizeof(flags[0]);i++) {
+  in.u.data.flags=flags[i];assert(forward(&in)==flags[i]);
+ }
+ return 0;
+}
+'''.replace('MARSHAL', marshalling))
