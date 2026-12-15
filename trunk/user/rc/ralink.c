@@ -30,6 +30,9 @@
 #include <flash_mtd.h>
 
 #include "rc.h"
+#if defined(USE_YKL1_RECOVERY)
+#include "ykl1_recover_target.h"
+#endif
 
 #define MAX_FRW 64
 
@@ -683,6 +686,10 @@ gen_ralink_config(int is_soc_ap, int is_aband, int disable_autoscan)
 
 	//Channel
 	i_channel = nvram_wlan_get_int(is_aband, "channel");
+#if defined(USE_YKL1_RECOVERY)
+	if (!is_aband && yk_target_valid())
+		i_channel = nvram_get_int("ykl1_target_channel");
+#endif
 	if (i_channel == 0) {
 		/* force disable autoscan when AP-Client in auto-connect mode */
 		if ((i_mode_x == 3 || i_mode_x == 4) && !disable_autoscan) {
@@ -1507,6 +1514,10 @@ gen_ralink_config(int is_soc_ap, int is_aband, int disable_autoscan)
 	fprintf(fp, "ApCliSsid=%s\n", p_str);
 	/* An empty/invalid BSSID preserves SSID-only association. */
 	p_str = nvram_wlan_get(is_aband, "sta_bssid");
+#if defined(USE_YKL1_RECOVERY)
+	if (!is_aband && yk_target_valid())
+		p_str = nvram_safe_get("ykl1_target_bssid");
+#endif
 	if (!valid_apcli_bssid(p_str))
 		p_str = "";
 	fprintf(fp, "ApCliBssid=%s\n", p_str);

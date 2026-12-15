@@ -75,7 +75,11 @@ int main(void) {
             (tmp / 'iwlib.h').write_text('#include <linux/wireless.h>\n')
             (tmp / 'ralink_priv.h').write_text('#define RTPRIV_IOCTL_SET (SIOCIWFIRSTPRIV+2)\n#define RTPRIV_IOCTL_GSITESURVEY (SIOCIWFIRSTPRIV+13)\n')
             (tmp / 'mock_rc.h').write_text('''
+#define IFNAME_BR "br0"
 #define IFNAME_2G_APCLI "apcli0"
+int nvram_set_temp(const char *, const char *);
+int nvram_set_int_temp(const char *, int);
+void notify_rc(const char *);
 int get_ap_mode(void);
 int nvram_get_int(const char *);
 int nvram_match(const char *, const char *);
@@ -94,12 +98,13 @@ void logmessage(const char *, const char *, ...);
 
     def test_no_persistent_mutations(self):
         worker = (RC / 'ykl1_recover.c').read_text()
-        for forbidden in ('nvram_set', 'nvram_commit', 'system(', 'doSystem(', 'ping ', 'brctl ', 'ifconfig '):
+        for forbidden in ('nvram_set(', 'nvram_set_int(', 'nvram_commit', 'system(', 'doSystem(', 'ping ', 'brctl ', 'ifconfig '):
             self.assertNotIn(forbidden, worker)
         self.assertIn('unchanged(&cfg)', worker)
         self.assertIn('policy.misses >= 2', worker)
         self.assertIn('flock(lock, LOCK_EX | LOCK_NB)', worker)
-        self.assertIn('set_value(fd, "Channel", channel)', worker)
+        self.assertIn('notify_rc("restart_wifi_rt")', worker)
+        self.assertNotIn('set_value(fd, "Channel"', worker)
         self.assertNotIn('get_site_survey', worker)  # no text parsing
 
     def test_actual_driver_binary_adapter(self):
@@ -213,11 +218,11 @@ int main(void) {
             shim.write_text('#include <time.h>\nextern int stime(const time_t *);\n')
             flags = ['-DUSE_YKL1_RECOVERY', '-DUSE_YKL1_BRIDGE', '-DBOARD_YKL1',
                      '-DBOARD_HAS_2G_RADIO=1', '-DBOARD_HAS_5G_RADIO=0',
-                     '-DBOARD_2G_IN_SOC=1', '-DUSE_RT2860V2_AP', '-DUSE_MTK_ESW']
+                     '-DBOARD_2G_IN_SOC=1', '-DBOARD_5G_IN_SOC=0', '-DUSE_RT2860V2_AP', '-DUSE_MTK_ESW']
             includes = [RC, ROOT/'trunk/user/shared', ROOT/'trunk/user/shared/include',
                         ROOT/'trunk/user/wireless_tools', DRIVER/'include',
                         ROOT/'trunk/linux-3.4.x/drivers/net/raeth']
-            for unit in ('net_wifi.c', 'watchdog.c', 'ykl1_recover.c', 'rc.c', 'net_lan.c'):
+            for unit in ('net_wifi.c', 'watchdog.c', 'ykl1_recover.c', 'rc.c', 'net_lan.c', 'ralink.c', 'ykl1_recover_arp.c'):
                 with self.subTest(unit=unit):
                     subprocess.run(['cc', '-fsyntax-only', '-Werror=implicit-function-declaration',
                                     '-include', str(shim), *flags,
@@ -234,7 +239,11 @@ int main(void) {
             (tmp/'iwlib.h').write_text('#include <linux/wireless.h>\n')
             (tmp/'ralink_priv.h').write_text('#define RTPRIV_IOCTL_SET (SIOCIWFIRSTPRIV+2)\n#define RTPRIV_IOCTL_GSITESURVEY (SIOCIWFIRSTPRIV+13)\n')
             (tmp/'mock_rc.h').write_text('''
+#define IFNAME_BR "br0"
 #define IFNAME_2G_APCLI "apcli0"
+int nvram_set_temp(const char *, const char *);
+int nvram_set_int_temp(const char *, int);
+void notify_rc(const char *);
 int get_ap_mode(void);
 int nvram_get_int(const char *);
 int nvram_match(const char *, const char *);
@@ -399,3 +408,125 @@ int main(void) {
  return 0;
 }
 '''.replace('MARSHAL', marshalling))
+
+    def test_fresh_arp_packet_validation(self):
+        self.compile_run(r'''
+#include <assert.h>
+#include "ykl1_recover_arp.h"
+int main(void) {
+ unsigned char p[64],request[28],mac[6]={0x54,1,2,3,4,5};
+ unsigned char ip[4]={192,168,6,2},gw[4]={192,168,6,1};
+ unsigned char remote[6]={0x5c,1,2,3,4,5};unsigned i;
+ yk_arp_request(request,mac,ip,gw);
+ assert(request[7]==1 && !memcmp(request+8,mac,6) && !memcmp(request+24,gw,4));
+ assert(!yk_arp_reply(request,28,mac,ip,gw)); /* never accept our own request */
+ yk_arp_request(p,remote,gw,ip);p[7]=2;memcpy(p+18,mac,6);
+ assert(yk_arp_reply(p,28,mac,ip,gw));
+ for(i=0;i<28;i++) assert(!yk_arp_reply(p,i,mac,ip,gw));
+ p[14]^=1;assert(!yk_arp_reply(p,28,mac,ip,gw));p[14]^=1;
+ p[24]^=1;assert(!yk_arp_reply(p,28,mac,ip,gw));p[24]^=1;
+ p[18]^=1;assert(!yk_arp_reply(p,28,mac,ip,gw));p[18]^=1;
+ p[8]|=1;assert(!yk_arp_reply(p,28,mac,ip,gw));p[8]&=~1;
+ p[2]=0x86;assert(!yk_arp_reply(p,28,mac,ip,gw));
+ return 0;
+}
+''')
+
+    def test_actual_gateway_probe_is_bounded_and_read_only(self):
+        source=(RC/'ykl1_recover_arp.c').read_text()
+        includes,body=source.split('int ykl1_probe_gateway(',1)
+        self.compile_run(includes+r'''
+#include <assert.h>
+static int mode, ticks, sockets, sends, closed, selects;
+static int fake_socket(int domain,int type,int protocol) {
+ assert(domain==AF_PACKET && type==SOCK_DGRAM && protocol==htons(ETH_P_ARP));
+ sockets++;return 5;
+}
+static int fake_ioctl(int fd,unsigned long cmd,struct ifreq *r) {
+ (void)fd;
+ if (cmd==SIOCGIFINDEX) {assert(!strcmp(r->ifr_name,"br0"));r->ifr_ifindex=7;}
+ if (cmd==SIOCGIFHWADDR) memcpy(r->ifr_hwaddr.sa_data,"\x54\1\2\3\4\5",6);
+ if (cmd==SIOCGIFADDR) inet_pton(AF_INET,"192.168.6.2",&((struct sockaddr_in *)&r->ifr_addr)->sin_addr);
+ if (cmd==SIOCGIFNETMASK) inet_pton(AF_INET,"255.255.255.0",&((struct sockaddr_in *)&r->ifr_netmask)->sin_addr);
+ return 0;
+}
+static int fake_bind(int fd,const struct sockaddr *a,socklen_t n) {(void)fd;(void)a;(void)n;return 0;}
+static ssize_t fake_sendto(int fd,const void *p,size_t n,int flags,const struct sockaddr *a,socklen_t len) {
+ (void)fd;(void)flags;(void)a;(void)len;assert(n==28 && ((const unsigned char*)p)[7]==1);sends++;return n;
+}
+static int fake_clock(clockid_t c,struct timespec *t) {
+ assert(c==CLOCK_MONOTONIC);t->tv_sec=0;t->tv_nsec=ticks++ * 200000000L;return 0;
+}
+static int fake_select(int n,fd_set *r,void *w,void *e,struct timeval *t) {
+ (void)n;(void)r;(void)w;(void)e;assert(t->tv_sec<=1);selects++;
+ return mode==0 ? 0 : 1;
+}
+static ssize_t fake_recvfrom(int fd,void *buf,size_t n,int flags,struct sockaddr *a,socklen_t *len) {
+ unsigned char ip[4]={192,168,6,2},gw[4]={192,168,6,1},remote[6]={0x5c,1,2,3,4,5};
+ struct sockaddr_ll *peer=(struct sockaddr_ll *)a;unsigned char *p=buf;
+ (void)fd;(void)n;(void)flags;(void)len;
+ peer->sll_ifindex=7;peer->sll_pkttype=(mode==2 ? PACKET_OUTGOING : PACKET_HOST);
+ yk_arp_request(p,remote,gw,ip);p[7]=2;memcpy(p+18,"\x54\1\2\3\4\5",6);
+ if(mode==3) p[14]=1; /* unrelated ARP cannot satisfy probe */
+ return 28;
+}
+static int fake_close(int fd) {assert(fd==5);closed++;return 0;}
+#define socket fake_socket
+#define ioctl fake_ioctl
+#define bind fake_bind
+#define sendto fake_sendto
+#define clock_gettime fake_clock
+#define select fake_select
+#define recvfrom fake_recvfrom
+#define close fake_close
+int ykl1_probe_gateway('''+body+r'''
+int main(void) {
+ int m;
+ assert(ykl1_probe_gateway("br0","")==-1 && sockets==0);
+ for(m=0;m<4;m++) {
+  mode=m;ticks=selects=0;
+  assert(ykl1_probe_gateway("br0","192.168.6.1")== (m==1 ? 1 : 0));
+  assert(ticks<=7 && selects<=5); /* unrelated packet stream still bounded */
+ }
+ assert(sends==4 && closed==4);
+ assert(ykl1_probe_gateway("br0","192.168.7.1")==-1);
+ assert(sends==4 && closed==5);
+ return 0;
+}
+''')
+
+    def test_runtime_profile_preserves_preference_and_rejects_stale_plan(self):
+        self.compile_run(r'''
+#include <assert.h>
+#include <string.h>
+static int enabled=1,mode=3,radio=1,channel=7,target=11;
+static const char *ssid="abc",*pref="02:01:02:03:04:05";
+static int nvram_match(const char *k,char *v) {(void)k;(void)v;return !enabled;}
+static int nvram_get_int(const char *k) {
+ if(!strcmp(k,"sw_mode") || !strcmp(k,"rt_mode_x")) return mode;
+ if(!strcmp(k,"rt_radio_x")) return radio;
+ if(!strcmp(k,"rt_channel")) return channel;
+ if(!strcmp(k,"ykl1_target_source_channel")) return 7;
+ if(!strcmp(k,"ykl1_target_channel")) return target;
+ return 0;
+}
+static char *nvram_safe_get(const char *k) {
+ if(!strcmp(k,"rt_sta_ssid")) return (char*)ssid;
+ if(!strcmp(k,"ykl1_target_ssid")) return "abc";
+ if(!strcmp(k,"rt_sta_bssid")) return (char*)pref;
+ if(!strcmp(k,"ykl1_target_preferred")) return "02:01:02:03:04:05";
+ return "";
+}
+#include "ykl1_recover_target.h"
+int main(void) {
+ assert(yk_target_valid()); /* selected channel need not equal stored channel */
+ channel=4;assert(!yk_target_valid());channel=7;
+ pref="02:01:02:03:04:06";assert(!yk_target_valid());pref="02:01:02:03:04:05";
+ ssid="new";assert(!yk_target_valid());ssid="abc";
+ enabled=0;assert(!yk_target_valid());enabled=1;
+ radio=0;assert(!yk_target_valid());radio=1;
+ mode=0;assert(!yk_target_valid());mode=3;
+ target=0;assert(!yk_target_valid());target=15;assert(!yk_target_valid());
+ return 0;
+}
+''')

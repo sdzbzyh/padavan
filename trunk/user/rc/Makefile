@@ -29,7 +29,8 @@ EXEC = rc
 OBJS  = rc.o init.o auth.o services.o watchdog.o firewall_ex.o common_ex.o
 OBJS += net.o net_lan.o net_wan.o net_wifi.o net_ppp.o services_ex.o rstats.o
 ifeq ($(CONFIG_FIRMWARE_YKL1_RECOVERY),y)
-OBJS += ykl1_recover.o
+OBJS += ykl1_recover.o ykl1_recover_arp.o
+LDFLAGS += -lrt
 CFLAGS += -I$(ROOTDIR)/proprietary/rt_wifi/rtsoc/2.7.X.X/rt2860v2/include
 endif
 OBJS += ralink.o gpio_pins.o detect_link.o detect_internet.o detect_wan.o

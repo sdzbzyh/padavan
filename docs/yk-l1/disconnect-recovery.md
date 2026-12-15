@@ -15,23 +15,32 @@ Do not combine it with CONFIG_FIRMWARE_YKL1_AUTOCONNECT_EXPERIMENTAL=y.
 ## State and timing
 
 1. Allow 45 seconds after worker startup for the ordinary fixed-channel join.
-2. Poll the driver's association state every 5 seconds; three failed polls and
-   expiry of the grace/hold timer are required before scanning.
+2. Poll association every 5 seconds, but do NOT equate BSSID with a usable link.
+   After startup grace, send a fresh broadcast ARP request from br0 to the local
+   configured gateway every 15 seconds, with a one-second bounded receive window.
+   Three consecutive timeouts override a nonzero BSSID and permit recovery. A fresh
+   reply resets misses. Probe errors/invalid configuration are not counted as loss.
+   This does not use cached neighbour entries, public ping, DNS, or IPv6 policing.
 3. Disable legacy auto-connect and the client; start a full directed SSID scan.
 4. Wait for completion, at most 30 seconds. The versioned byte-only ioctl reports
    raw SSID/BSSID/channel/security-filtered candidate selection. It does not format
-   a text table or return keys. A scan serial rejects results replaced by another
-   scan. No kernel sleeps are needed by this private query.
+   a text table or return keys. A scan serial rejects replaced scans. The actual
+   ioctl entry must preserve flags (fixed in 94b4ce1d4).
 5. Prefer the configured BSSID regardless of RSSI. Only after three completed
    scans missing it may a compatible exact-SSID fallback be selected. A visible
    preferred BSSID with wrong security is not absence. Existing credentials remain.
-6. After scanning, from userspace always perform client disable -> Channel=actual
-   -> BSSID=selected -> client enable, including when the channel has not changed.
-   This follows the successful manual reinitialization sequence, outside the
-   driver's scan-completion callback. Allow 60 seconds for association/authentication.
-7. Retry with 10,20,40,80,120-second capped backoff; reset on association. Normal
-   links are not scanned, ping-policed or periodically forced back to the preferred
-   BSSID. If a fallback later disconnects, selection starts with the preference again.
+6. Publish a runtime-only channel/BSSID plan and notify PID 1 `restart_wifi_rt`,
+   the same rc notification used by Web Apply when channel changes. PID 1 calls
+   restart_wifi_rt(radio_on,1): stop interfaces, generate final profile, open
+   interfaces. The worker exits rather than restarting itself. Profile generation
+   uses the selected channel/BSSID only when source SSID, configured preference,
+   source channel, authentication, crypto, mode and radio still match. Credentials
+   and configured preference are never replaced. A RAM-only hold prevents another
+   automatic restart for 120 seconds, including across worker replacement.
+7. Scan/plan failure retries use 10,20,40,80,120-second capped backoff. Healthy
+   gateway-reachable links are not scanned or forcibly roamed to the preference.
+   A gateway outage with a still-healthy radio can also trigger a bounded scan and
+   restart: ARP cannot distinguish upstream failure from wireless data failure.
 
 These are scheduling bounds, not a guarantee of recovery within a fixed time:
 RF conditions, authentication and the driver's own beacon-loss detection add delay.
@@ -39,10 +48,10 @@ A reported association is not a complete IPv4/IPv6 or PCDN inbound acceptance te
 
 ## Safety and preserved behavior
 
-- No NVRAM commit/write on reconnect; the successful runtime channel is not flashed
+- No persistent NVRAM write/commit on reconnect; runtime plans use temporary keys; the successful runtime channel is not flashed
   repeatedly. Startup initially uses the saved/default channel, then recovers if needed.
 - No bridge membership, management IP, NAT, DHCP, RA/DHCPv6, MAC or USB changes.
-- ra0/ra1 are not brought up. This is STA scanning, not provisioning an AP.
+- Recovery uses the existing pure-client restart path; it does not enable an AP.
 - Mode/radio/interface and configured SSID/preference are rechecked before apply.
 - Failed scans/commands re-enable the client if configuration is unchanged; radio
   shutdown cancels the worker. Singleton flock plus watchdog supervision avoids
@@ -50,7 +59,9 @@ A reported association is not a complete IPv4/IPv6 or PCDN inbound acceptance te
 - `nvram set ykl1_recovery=0; nvram commit` disables future recovery. It is not a
   request to bring an AP up or to change management connectivity.
 - Status: `cat /tmp/ykl1-recovery.status`; events appear under `YK-L1 recovery` in
-  `/tmp/syslog.log`. No SSID/PSK is printed by the worker.
+  `/tmp/syslog.log`. Status also includes associated, arp (1=reply,0=timeout,-1=unavailable)
+  and consecutive misses, refreshed at least every 60 seconds outside scan waits.
+  No SSID/PSK is printed by the worker.
 
 The legacy text-survey path also had an independently confirmed overflow: a
 32-byte SSID can produce 66 printable hex characters but its scratch buffer had
@@ -176,3 +187,23 @@ harness now also traverses those extracted marshalling statements before scan
 acceptance. This closes the missing wrapper layer in the earlier tests.
 Hardware scanning/reconnection and downstream forwarding must still be retested;
 the boot-first-start anomaly is a separate unresolved acceptance criterion.
+
+
+## Data-path health and Web Apply handoff revision
+
+A nonzero SIOCGIWAP result is now diagnostic association state, not sufficient
+health evidence. Tests execute the actual worker with a permanently nonzero
+BSSID but three failed ARP probes and require a scan/restart request. They also
+cover healthy ARP, intermittent loss, unavailable probing, hold across worker
+replacement, and user channel changes during scan. ARP packet validation and the
+actual bounded socket receive routine are separately executed with outgoing,
+truncated, wrong sender/target and unrelated packet streams; none can satisfy a
+probe or prolong it indefinitely. No ARP table flushes, firewall changes or public
+reachability dependencies are introduced.
+
+Recovery no longer claims an iwpriv parameter reset equals Web Apply. The new
+handoff explicitly uses the same rc notification as httpd. Temporary profile
+selection preserves the configured preferred BSSID even when selecting a fallback;
+manual SSID/preference/channel/security changes invalidate the old plan. A successful
+handoff is not proof of usable data: the replacement worker checks fresh gateway
+ARP. IPv4 downstream and public IPv6 remain separate hardware acceptance checks.

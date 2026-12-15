@@ -1,5 +1,5 @@
 /* YK-L1 wireless-cable recovery: scan only after sustained link loss, then use
- * the tested fixed-channel reinitialization sequence. Never writes NVRAM. */
+ * the rc wireless-restart path. Runtime-only plans; never commits NVRAM. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,9 +17,12 @@
 #include "rc.h"
 #include "ykl1_recovery.h"
 #include "ykl1_recover_policy.h"
+#include "ykl1_recover_arp.h"
 
 #if defined(USE_YKL1_RECOVERY)
 static volatile sig_atomic_t quitting;
+static int health_assoc, health_arp = -1;
+static unsigned health_misses;
 static void stop_worker(int sig) { (void)sig; quitting = 1; }
 static unsigned long monotime(void)
 {
@@ -57,7 +60,8 @@ static void event(const char *state, unsigned channel)
 {
  FILE *f = fopen("/tmp/ykl1-recovery.status", "w");
  if (f) {
-  fprintf(f, "uptime=%lu state=%s channel=%u\n", monotime(), state, channel);
+  fprintf(f, "uptime=%lu state=%s channel=%u associated=%d arp=%d misses=%u\n",
+          monotime(), state, channel, health_assoc, health_arp, health_misses);
   fclose(f);
  }
  logmessage("YK-L1 recovery", "%s channel=%u", state, channel);
@@ -122,6 +126,8 @@ int ykl1_recover_main(int argc, char **argv)
  int lock, fd, was_linked = 0, client_disabled = 0, was_enabled = -1;
  struct yk_policy policy;
  struct yk_scan active_cfg;
+ unsigned long next_probe = 0, next_status = 0, restart_after = 0;
+ int handoff = 0;
  (void)argc; (void)argv;
  lock = open("/var/run/ykl1-recovery.lock", O_CREAT | O_RDWR, 0600);
  if (lock < 0) return 1;
@@ -138,21 +144,50 @@ int ykl1_recover_main(int argc, char **argv)
  if (fd < 0) { close(lock); return 1; }
  memset(&active_cfg, 0, sizeof(active_cfg));
  memset(&policy, 0, sizeof(policy)); policy.next = monotime() + 45;
+ next_probe = policy.next;
+ if ((unsigned long)nvram_get_int("ykl1_recovery_hold") > policy.next &&
+     (unsigned long)nvram_get_int("ykl1_recovery_hold") < monotime()+300)
+  restart_after = nvram_get_int("ykl1_recovery_hold");
+ health_assoc=0; health_arp=-1; health_misses=0;
  event("startup-grace", 0);
  while (!quitting) {
   struct yk_scan q, cfg;
   unsigned poll;
+  int source_channel, source_wpa;
+  char source_auth[32], source_crypto[16], source_psk[65];
   int enabled = settings(&cfg);
-  int linked = enabled && get_apcli_connected(IFNAME_2G_APCLI);
+  int linked;
+  health_assoc = enabled && get_apcli_connected(IFNAME_2G_APCLI);
+  if (!enabled) { health_misses=0; health_arp=-1; next_probe=monotime()+45; }
+  if (enabled && monotime()>=next_probe) {
+   health_arp = ykl1_probe_gateway(IFNAME_BR, nvram_safe_get("lan_gateway"));
+   next_probe=monotime()+15;
+   if (health_arp==1) health_misses=0;
+   else if (health_arp==0 && health_misses<3) health_misses++;
+   else if (health_arp<0) health_misses=0; /* errors are not proof of link failure */
+  }
+  linked = enabled && (health_arp==1 || (health_assoc && health_misses<3));
+  if (enabled && monotime()>=next_status) {
+   event(health_arp==1 ? "gateway-reachable" :
+         (health_misses>=3 ? "gateway-unreachable" :
+          (health_arp<0 ? "gateway-probe-unavailable" :
+           (health_assoc ? "associated-unverified" : "link-down"))), 0);
+   next_status=monotime()+60;
+  }
   if (enabled != was_enabled) {
    if (!enabled) event(nvram_match("ykl1_recovery", "0") ? "disabled" : "inactive", 0);
    else if (was_enabled == 0) event("enabled", 0);
    was_enabled = enabled;
   }
-  if (linked && !was_linked) event("link-up", 0);
+  if (linked && !was_linked) event(health_arp==1 ? "gateway-reachable" : "associated-unverified", 0);
   was_linked = linked;
   if (!enabled) restore_client(fd, &active_cfg, &client_disabled);
-  if (!yk_due(&policy, monotime(), enabled, linked)) { sleep(5); continue; }
+  if (monotime()<restart_after || !yk_due(&policy, monotime(), enabled, linked)) { sleep(5); continue; }
+  source_channel=nvram_get_int("rt_channel");
+  source_wpa=nvram_get_int("rt_sta_wpa_mode");
+  snprintf(source_auth,sizeof(source_auth),"%s",nvram_safe_get("rt_sta_auth_mode"));
+  snprintf(source_crypto,sizeof(source_crypto),"%s",nvram_safe_get("rt_sta_crypto"));
+  snprintf(source_psk,sizeof(source_psk),"%s",nvram_safe_get("rt_sta_wpa_psk"));
   q = cfg;
   q.action = YK_SCAN_START;
   /* Third completed miss may use a same-SSID fallback. */
@@ -189,20 +224,38 @@ int ykl1_recover_main(int argc, char **argv)
    goto retry;
   }
   {
-   char channel[8], bssid[18];
-   snprintf(channel, sizeof(channel), "%u", q.channel);
+   char bssid[18];
    snprintf(bssid, sizeof(bssid), "%02x:%02x:%02x:%02x:%02x:%02x",
     q.bssid[0], q.bssid[1], q.bssid[2], q.bssid[3], q.bssid[4], q.bssid[5]);
-   /* Always reinitialize, including when scan found the old channel. This is
-    * intentionally outside the driver's scan-completion callback. */
-   if (set_value(fd, "ApCliEnable", "0") || set_value(fd, "Channel", channel) ||
-       set_value(fd, "ApCliBssid", bssid) || set_value(fd, "ApCliEnable", "1")) {
-    event("reconnect-command-failed", q.channel);
+   /* Match web Apply: write a temporary radio profile plan and ask PID 1 to
+    * regenerate the profile and restart wireless. Never restart inside this
+    * worker: stop_wifi_all_rt terminates it. Keep the configured BSSID intact. */
+   if (!unchanged(&cfg) || source_channel!=nvram_get_int("rt_channel") ||
+       source_wpa!=nvram_get_int("rt_sta_wpa_mode") ||
+       strcmp(source_auth,nvram_safe_get("rt_sta_auth_mode")) ||
+       strcmp(source_crypto,nvram_safe_get("rt_sta_crypto")) ||
+       strcmp(source_psk,nvram_safe_get("rt_sta_wpa_psk"))) {
+    event("config-changed-before-restart",0);
     goto retry;
    }
-   client_disabled = 0;
-   event(q.preferred_seen ? "connecting-preferred" : "connecting-fallback", q.channel);
-   policy.next = monotime() + 60;
+   if (nvram_set_int_temp("ykl1_target_channel", 0) ||
+       nvram_set_temp("ykl1_target_ssid", nvram_safe_get("rt_sta_ssid")) ||
+       nvram_set_temp("ykl1_target_preferred", nvram_safe_get("rt_sta_bssid")) ||
+       nvram_set_int_temp("ykl1_target_source_channel", source_channel) ||
+       nvram_set_temp("ykl1_target_auth",source_auth) ||
+       nvram_set_temp("ykl1_target_crypto",source_crypto) ||
+       nvram_set_int_temp("ykl1_target_wpa",source_wpa) ||
+       nvram_set_temp("ykl1_target_bssid", bssid) ||
+       nvram_set_int_temp("ykl1_recovery_hold", monotime()+120) ||
+       nvram_set_int_temp("ykl1_target_channel", q.channel)) {
+    nvram_set_int_temp("ykl1_target_channel", 0);
+    event("restart-plan-failed", q.channel);
+    goto retry;
+   }
+   event("radio-restart-requested", q.channel);
+   handoff=1;
+   notify_rc("restart_wifi_rt");
+   break;
   }
   sleep(5);
   continue;
@@ -212,7 +265,7 @@ retry:
   yk_failed(&policy, monotime());
   sleep(5);
  }
- restore_client(fd, &active_cfg, &client_disabled);
+ if (!handoff) restore_client(fd, &active_cfg, &client_disabled);
  close(fd); close(lock);
  return 0;
 }

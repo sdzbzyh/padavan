@@ -4,6 +4,7 @@
 static int scenario, enabled, radio_on, changed, linked;
 static int disabled, attempts, channels, enable_calls, failed_channel, querying;
 static unsigned long now;
+static int target_channel, restarts, probes;
 int mock_open(const char *s,int f,...) {(void)s;(void)f;return 3;}
 int mock_close(int fd) {(void)fd;return 0;}
 int mock_flock(int fd,int mode) {(void)fd;(void)mode;return 0;}
@@ -13,8 +14,29 @@ int mock_prctl(int p,...) {(void)p;return 0;}
 void mock_signal(int n,void(*f)(int)) {(void)n;(void)f;}
 int mock_sysinfo(struct sysinfo *s) {memset(s,0,sizeof(*s));s->uptime=now;return 0;}
 FILE *mock_fopen(const char *p,const char *m) {(void)p;(void)m;return NULL;}
+int nvram_set_temp(const char *key,const char *val) {(void)key;(void)val;return 0;}
+int nvram_set_int_temp(const char *key,int val) {
+ if (!strcmp(key,"ykl1_target_channel")) {
+  if (val && scenario==2 && !failed_channel) {failed_channel=1;return -1;}
+  target_channel=val;
+ }
+ return 0;
+}
+void notify_rc(const char *event) {
+ assert(!strcmp(event,"restart_wifi_rt") && target_channel==11);
+ restarts++;channels++;disabled=0;linked=1;
+}
+int ykl1_probe_gateway(const char *iface,const char *gw) {
+ (void)gw;assert(!strcmp(iface,"br0"));probes++;
+ if (scenario==16) return 0; /* nonzero BSSID but broken data path */
+ if (scenario==19) return probes%2 ? 0 : 1;
+ if (scenario==17) return -1; /* probe errors never prove failure */
+ return linked ? 1 : 0;
+}
 int get_ap_mode(void) {return 1;}
 int nvram_get_int(const char *key) {
+ if (!strcmp(key,"ykl1_recovery_hold") && scenario==18) return 180;
+ if (!strcmp(key,"rt_channel") && scenario==21) return attempts ? 4 : 7;
  if (!strcmp(key,"rt_mode_x")) return 3;
  if (!strcmp(key,"rt_radio_x")) return radio_on;
  return 0;
@@ -82,9 +104,9 @@ int mock_ioctl(int fd,unsigned long cmd,void *arg) {
  return 0;
 }
 int main(void) {
- for (scenario=0;scenario<=15;scenario++) {
+ for (scenario=0;scenario<=21;scenario++) {
   enabled=(scenario!=13);radio_on=1;changed=disabled=attempts=channels=enable_calls=0;
-  failed_channel=querying=quitting=0;now=0;linked=(scenario==0);
+  failed_channel=querying=quitting=0;target_channel=restarts=probes=0;now=0;linked=(scenario==0 || scenario==16 || scenario==17 || scenario==19);
   assert(ykl1_recover_main(0,NULL)==0);
   if (scenario==0) assert(!attempts && !disabled && !channels);
   if (scenario==1) assert(attempts==1 && channels==1 && linked && !disabled);
@@ -96,6 +118,11 @@ int main(void) {
   if (scenario==13) assert(!attempts && !disabled);
   if (scenario==14) assert(attempts==3 && linked && !disabled);
   if (scenario==15) assert(attempts>=2 && !channels && !disabled);
+  if (scenario==16) assert(probes>=3 && restarts==1 && attempts==1);
+  if (scenario==17) assert(probes && !restarts && !attempts);
+  if (scenario==18) assert(now>=180 && restarts==1);
+  if (scenario==19) assert(probes>=2 && !restarts && !attempts);
+  if (scenario==21) assert(restarts==1 && attempts==2);
  }
  return 0;
 }
