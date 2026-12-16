@@ -5,6 +5,7 @@ static int scenario, enabled, radio_on, changed, linked;
 static int disabled, attempts, channels, enable_calls, failed_channel, querying;
 static unsigned long now;
 static int target_channel, restarts, probes;
+static int status_writes, log_count, reachable_logs, unreachable_logs;
 int mock_open(const char *s,int f,...) {(void)s;(void)f;return 3;}
 int mock_close(int fd) {(void)fd;return 0;}
 int mock_flock(int fd,int mode) {(void)fd;(void)mode;return 0;}
@@ -13,7 +14,7 @@ int mock_socket(int a,int b,int c) {(void)a;(void)b;(void)c;return 4;}
 int mock_prctl(int p,...) {(void)p;return 0;}
 void mock_signal(int n,void(*f)(int)) {(void)n;(void)f;}
 int mock_sysinfo(struct sysinfo *s) {memset(s,0,sizeof(*s));s->uptime=now;return 0;}
-FILE *mock_fopen(const char *p,const char *m) {(void)p;(void)m;return NULL;}
+FILE *mock_fopen(const char *p,const char *m) {(void)p;(void)m;status_writes++;return NULL;}
 int nvram_set_temp(const char *key,const char *val) {(void)key;(void)val;return 0;}
 int nvram_set_int_temp(const char *key,int val) {
  if (!strcmp(key,"ykl1_target_channel")) {
@@ -29,7 +30,7 @@ void notify_rc(const char *event) {
 int ykl1_probe_gateway(const char *iface,const char *gw) {
  (void)gw;assert(!strcmp(iface,"br0"));probes++;
  if (scenario==16) return 0; /* nonzero BSSID but broken data path */
- if (scenario==19) return probes%2 ? 0 : 1;
+ if (scenario==19 || scenario==23) return probes%2 ? 0 : 1;
  if (scenario==17) return -1; /* probe errors never prove failure */
  return linked ? 1 : 0;
 }
@@ -53,9 +54,18 @@ int is_interface_up(const char *name) {(void)name;return radio_on;}
 int pids(const char *name) {(void)name;return 0;}
 int eval(const char *name) {(void)name;return 0;}
 int get_apcli_connected(const char *name) {(void)name;return linked;}
-void logmessage(const char *name,const char *fmt,...) {(void)name;(void)fmt;}
+void logmessage(const char *name,const char *fmt,...) {
+ (void)name;log_count++;
+ if (!strcmp(fmt,"%s channel=%u")) {
+  va_list args;const char *state;va_start(args,fmt);state=va_arg(args,const char *);
+  if (!strcmp(state,"gateway-reachable")) reachable_logs++;
+  if (!strcmp(state,"gateway-unreachable")) unreachable_logs++;
+  va_end(args);
+ }
+}
 unsigned mock_sleep(unsigned seconds) {
- now+=seconds; assert(now<1000);
+ now+=seconds; assert(now<(scenario>=22 ? 4000 : 1000));
+ if (scenario>=22) {if (now>=3600) quitting=1;return 0;}
  if (querying && seconds==1) {
   if (scenario==3) quitting=1;
   if (scenario==4) enabled=0;
@@ -104,9 +114,9 @@ int mock_ioctl(int fd,unsigned long cmd,void *arg) {
  return 0;
 }
 int main(void) {
- for (scenario=0;scenario<=21;scenario++) {
+ for (scenario=0;scenario<=23;scenario++) {
   enabled=(scenario!=13);radio_on=1;changed=disabled=attempts=channels=enable_calls=0;
-  failed_channel=querying=quitting=0;target_channel=restarts=probes=0;now=0;linked=(scenario==0 || scenario==16 || scenario==17 || scenario==19);
+  failed_channel=querying=quitting=0;target_channel=restarts=probes=0;status_writes=log_count=reachable_logs=unreachable_logs=0;now=0;linked=(scenario==0 || scenario==16 || scenario==17 || scenario==19 || scenario>=22);
   assert(ykl1_recover_main(0,NULL)==0);
   if (scenario==0) assert(!attempts && !disabled && !channels);
   if (scenario==1) assert(attempts==1 && channels==1 && linked && !disabled);
@@ -123,6 +133,10 @@ int main(void) {
   if (scenario==18) assert(now>=180 && restarts==1);
   if (scenario==19) assert(probes>=2 && !restarts && !attempts);
   if (scenario==21) assert(restarts==1 && attempts==2);
+  if (scenario>=22) {
+   assert(!attempts && !restarts && reachable_logs==1 && !unreachable_logs);
+   assert(status_writes>=60 && log_count<=4); /* one hour, not 60 syslog entries */
+  }
  }
  return 0;
 }

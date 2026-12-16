@@ -530,3 +530,42 @@ int main(void) {
  return 0;
 }
 ''')
+
+    def test_status_refresh_writes_live_details_without_syslog(self):
+        source=(RC/'ykl1_recover.c').read_text()
+        events=source[source.index('static void write_status('):source.index('static int load_settings(')]
+        self.compile_run(r'''
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+static int health_assoc=1,health_arp=1;
+static unsigned health_misses, logs;
+static unsigned long now;
+static FILE *saved;
+static unsigned long monotime(void) {return now;}
+static FILE *status_open(const char *p,const char *mode) {
+ assert(!strcmp(p,"/tmp/ykl1-recovery.status") && !strcmp(mode,"w"));
+ if(saved) fclose(saved);
+ saved=tmpfile();assert(saved);return saved;
+}
+static int status_close(FILE *f) {assert(f==saved);return fflush(f);}
+static void logmessage(const char *tag,const char *fmt,const char *state,unsigned ch) {
+ assert(!strcmp(tag,"YK-L1 recovery") && !strcmp(fmt,"%s channel=%u"));
+ assert(!strcmp(state,"scanning") && !ch);logs++;
+}
+#define fopen status_open
+#define fclose status_close
+EVENTS
+#undef fclose
+int main(void) {
+ unsigned i;char line[256];
+ for(i=0;i<100;i++) {now=i*60;write_status("gateway-reachable",0);}
+ assert(!logs);rewind(saved);assert(fgets(line,sizeof(line),saved));
+ assert(strstr(line,"uptime=5940 ") && strstr(line,"associated=1 arp=1 misses=0"));
+ health_arp=0;health_misses=1;now++;
+ write_status("associated-unverified",0);assert(!logs);
+ rewind(saved);assert(fgets(line,sizeof(line),saved));assert(strstr(line,"arp=0 misses=1"));
+ event("scanning",0);assert(logs==1);fclose(saved);
+ return 0;
+}
+'''.replace('EVENTS',events))

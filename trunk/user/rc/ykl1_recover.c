@@ -56,7 +56,7 @@ static int set_value(int fd, const char *key, const char *value)
  if (n < 0 || n >= (int)sizeof(buf)) return -1;
  return request(fd, RTPRIV_IOCTL_SET, buf, n + 1, 0);
 }
-static void event(const char *state, unsigned channel)
+static void write_status(const char *state, unsigned channel)
 {
  FILE *f = fopen("/tmp/ykl1-recovery.status", "w");
  if (f) {
@@ -64,6 +64,10 @@ static void event(const char *state, unsigned channel)
           monotime(), state, channel, health_assoc, health_arp, health_misses);
   fclose(f);
  }
+}
+static void event(const char *state, unsigned channel)
+{
+ write_status(state, channel);
  logmessage("YK-L1 recovery", "%s channel=%u", state, channel);
 }
 static int load_settings(struct yk_scan *q)
@@ -127,7 +131,7 @@ int ykl1_recover_main(int argc, char **argv)
  struct yk_policy policy;
  struct yk_scan active_cfg;
  unsigned long next_probe = 0, next_status = 0, restart_after = 0;
- int handoff = 0;
+ int handoff = 0, reported_gateway = -2;
  (void)argc; (void)argv;
  lock = open("/var/run/ykl1-recovery.lock", O_CREAT | O_RDWR, 0600);
  if (lock < 0) return 1;
@@ -158,17 +162,28 @@ int ykl1_recover_main(int argc, char **argv)
   int enabled = settings(&cfg);
   int linked;
   health_assoc = enabled && get_apcli_connected(IFNAME_2G_APCLI);
-  if (!enabled) { health_misses=0; health_arp=-1; next_probe=monotime()+45; }
+  if (!enabled) { health_misses=0; health_arp=-1; reported_gateway=-2; next_probe=monotime()+45; }
   if (enabled && monotime()>=next_probe) {
    health_arp = ykl1_probe_gateway(IFNAME_BR, nvram_safe_get("lan_gateway"));
    next_probe=monotime()+15;
    if (health_arp==1) health_misses=0;
    else if (health_arp==0 && health_misses<3) health_misses++;
    else if (health_arp<0) health_misses=0; /* errors are not proof of link failure */
+   /* Only durable health changes enter syslog. A missed individual reply is
+    * visible in the status file, but must not produce paired down/up noise. */
+   {
+    int outcome = health_arp==1 ? 1 :
+                  (health_arp<0 ? -1 : (health_misses>=3 ? 0 : reported_gateway));
+    if (outcome!=reported_gateway) {
+     event(outcome==1 ? "gateway-reachable" :
+           (outcome==0 ? "gateway-unreachable" : "gateway-probe-unavailable"), 0);
+     reported_gateway=outcome;
+    }
+   }
   }
   linked = enabled && (health_arp==1 || (health_assoc && health_misses<3));
   if (enabled && monotime()>=next_status) {
-   event(health_arp==1 ? "gateway-reachable" :
+   write_status(health_arp==1 ? "gateway-reachable" :
          (health_misses>=3 ? "gateway-unreachable" :
           (health_arp<0 ? "gateway-probe-unavailable" :
            (health_assoc ? "associated-unverified" : "link-down"))), 0);
@@ -179,7 +194,7 @@ int ykl1_recover_main(int argc, char **argv)
    else if (was_enabled == 0) event("enabled", 0);
    was_enabled = enabled;
   }
-  if (linked && !was_linked) event(health_arp==1 ? "gateway-reachable" : "associated-unverified", 0);
+  if (linked && !was_linked && health_arp!=1) event("associated-unverified", 0);
   was_linked = linked;
   if (!enabled) restore_client(fd, &active_cfg, &client_disabled);
   if (monotime()<restart_after || !yk_due(&policy, monotime(), enabled, linked)) { sleep(5); continue; }

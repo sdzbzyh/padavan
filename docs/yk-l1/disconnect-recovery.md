@@ -207,3 +207,27 @@ selection preserves the configured preferred BSSID even when selecting a fallbac
 manual SSID/preference/channel/security changes invalidate the old plan. A successful
 handoff is not proof of usable data: the replacement worker checks fresh gateway
 ARP. IPv4 downstream and public IPv6 remain separate hardware acceptance checks.
+
+## Quiet status reporting after successful hardware channel recovery
+
+User reports automatic reconnect now works on a9e04ce47. Their hardware log shows
+beacon-loss/link-down at 04:30:48, third completed scan selecting channel 13 at
+04:31:38, actual rc radio restart, association at 04:31:42, and sustained fresh
+gateway reachability thereafter. This confirms that recovery path, not independent
+acceptance of all downstream IPv4/IPv6 cases. The new complaint is repeated healthy
+syslog lines every minute, not failed reconnect.
+
+Separate write_status() from event(): the 60-second status heartbeat updates only
+/tmp/ykl1-recovery.status. Syslog records the first fresh gateway confirmation and
+subsequent health transitions (three consecutive timeouts, probe unavailable,
+recovery), while single missed replies do not generate paired failure/recovery
+noise. Discrete startup, enable/disable, scan, apply and error events remain logged.
+No detection thresholds, ARP traffic, scan/selection logic, restart path, temporary
+profile format, IPv6 or bridge settings change in this logging-only revision.
+
+Regression scenarios execute one hour of healthy operation and one hour with
+alternating probe timeouts/replies: at least 60 status refreshes, one gateway
+success log, no unreachable log, no scan/restart. A separate test executes actual
+status/event functions and reads the refreshed status contents, asserting 100
+heartbeats write current details without a single syslog entry; scanning still
+logs. Existing failure/recovery scenarios remain in the same worker harness.
