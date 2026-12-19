@@ -30,6 +30,8 @@
 #include <flash_mtd.h>
 
 #include "rc.h"
+#include "ykl1_privacy.h"
+#include <errno.h>
 #if defined(USE_YKL1_RECOVERY)
 #include "ykl1_recover_target.h"
 #endif
@@ -562,6 +564,27 @@ symlink_sku_file(const char *sku_file, const char *prefix, const char *cc, int r
 }
 
 /* AP.dat values must be canonical, nonzero unicast MAC addresses. */
+/* Driver MacAddress profile input programs hardware on full radio open. */
+static int ykl1_random_radio_mac(char out[18])
+{
+ unsigned char mac[6];
+ unsigned done=0;
+ int fd=open("/dev/urandom",O_RDONLY);
+ if(fd<0) return -1;
+ while(done<sizeof(mac)) {
+  ssize_t n=read(fd,mac+done,sizeof(mac)-done);
+  if(n<0 && errno==EINTR) continue;
+  if(n<=0) {close(fd);return -1;}
+  done+=n;
+ }
+ close(fd);
+ /* Align base for MT7620 multiple-BSSID mask/derived APCLI address. */
+ mac[0]=(mac[0]&0xfc)|2;mac[5]&=0xfc;
+ snprintf(out,18,"%02x:%02x:%02x:%02x:%02x:%02x",
+          mac[0],mac[1],mac[2],mac[3],mac[4],mac[5]);
+ return 0;
+}
+
 static int
 valid_apcli_bssid(const char *value)
 {
@@ -590,6 +613,7 @@ gen_ralink_config(int is_soc_ap, int is_aband, int disable_autoscan)
 	int i_mode_x, i_phy_mode, i_gfe, i_auth, i_encr, i_wep, i_wds;
 	int i_ssid_num, i_channel, i_channel_max, i_HTBW_MAX;
 	int i_stream_tx, i_stream_rx, i_mphy, i_mmcs, i_fphy[2], i_val_mbss[2];
+	char random_mac[18] = "";
 	const char *dat_file, *sku_file, *prefix = (is_aband) ? "wl" : "rt";
 
 	i_ssid_num = 2; // AP+GuestAP
@@ -632,10 +656,16 @@ gen_ralink_config(int is_soc_ap, int is_aband, int disable_autoscan)
 	i_mode_x = nvram_wlan_get_int(is_aband, "mode_x");
 	i_phy_mode = calc_phy_mode(nvram_wlan_get_int(is_aband, "gmode"), is_aband);
 
+    if (!is_aband && ykl1_privacy_enabled() && ykl1_random_radio_mac(random_mac)) {
+        logmessage("YK-L1 privacy", "random MAC generation failed; retaining prior profile");
+        return -1;
+    }
 	if (!(fp=fopen(dat_file, "w+")))
 		return -1;
 
 	fprintf(fp, "#The word of \"Default\" must not be removed\nDefault\n");
+
+	if (*random_mac) fprintf(fp,"MacAddress=%s\n",random_mac);
 
 	//CountryRegion
 	p_str = nvram_wlan_get(0, "country_code");

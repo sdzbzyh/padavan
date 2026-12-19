@@ -33,6 +33,7 @@
 #include <net/ethernet.h>
 
 #include "rc.h"
+#include "ykl1_privacy.h"
 
 #define DHCPD_STATIC_MAX	64
 #define DHCPD_MULTIMAC_MAX	8
@@ -610,8 +611,12 @@ write_smb_conf_header(void)
 	fprintf(fp, "[global]\n");
 	if (strlen(p_workgroup) > 0)
 		fprintf(fp, "workgroup = %s\n", p_workgroup);
+    if (ykl1_privacy_enabled()) {
+        fprintf(fp,"disable netbios = yes\nserver string = \n");
+    } else {
 	fprintf(fp, "netbios name = %s\n", p_computer_name);
 	fprintf(fp, "server string = %s\n", p_computer_name);
+    }
 
 	if (i_lmb == 0) {
 		fprintf(fp, "local master = %s\n", "no");
@@ -670,6 +675,7 @@ stop_nmbd(void)
 void
 start_wins(void)
 {
+	if (ykl1_privacy_enabled()) { return; }
 	FILE *fp;
 
 	if (nvram_match("wins_enable", "0"))
@@ -694,6 +700,7 @@ reload_nmbd(void)
 void
 restart_nmbd(void)
 {
+	if (ykl1_privacy_enabled()) { stop_nmbd(); return; }
 	stop_nmbd();
 #if defined(APP_SMBD)
 	if (pids("smbd")) {
@@ -719,6 +726,7 @@ is_upnp_run(void)
 int
 start_upnp(void)
 {
+	if (ykl1_privacy_enabled()) { return 0; }
 	FILE *fp;
 	int ret, i_proto_use, i_clean_min, i_clean_int, i_iports[2], i_eports[2];
 	char *lan_addr, *lan_mask, *lan_url, *proto_upnp, *proto_npmp, *secured;

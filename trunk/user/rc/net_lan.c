@@ -31,6 +31,7 @@
 #include <net/if.h>
 
 #include "rc.h"
+#include "ykl1_privacy.h"
 #include "switch.h"
 
 #if BOARD_RAM_SIZE < 32
@@ -1082,6 +1083,11 @@ start_udhcpc_lan(char *lan_ifname)
 		NULL
 	};
 	
+    if (ykl1_privacy_enabled()) {
+        unsigned i;
+        for (i=0;dhcp_argv[i];i++)
+            if (!strcmp(dhcp_argv[i],"-x")) {dhcp_argv[i]=NULL;break;}
+    }
 	logmessage("DHCP LAN Client", "starting on %s ...", lan_ifname);
 	
 	return _eval(dhcp_argv, NULL, 0, NULL);

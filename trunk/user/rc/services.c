@@ -26,6 +26,7 @@
 #include <sys/sysinfo.h>
 
 #include "rc.h"
+#include "ykl1_privacy.h"
 
 void
 stop_syslogd(void)
@@ -604,6 +605,7 @@ restart_rstats(void)
 int
 start_lltd(void)
 {
+	if (ykl1_privacy_enabled()) { return 1; }
 	if (nvram_invmatch("lltd_enable", "1"))
 		return 1;
 

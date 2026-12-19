@@ -222,7 +222,7 @@ int main(void) {
             includes = [RC, ROOT/'trunk/user/shared', ROOT/'trunk/user/shared/include',
                         ROOT/'trunk/user/wireless_tools', DRIVER/'include',
                         ROOT/'trunk/linux-3.4.x/drivers/net/raeth']
-            for unit in ('net_wifi.c', 'watchdog.c', 'ykl1_recover.c', 'rc.c', 'net_lan.c', 'ralink.c', 'ykl1_recover_arp.c'):
+            for unit in ('net_wifi.c', 'watchdog.c', 'ykl1_recover.c', 'rc.c', 'net_lan.c', 'ralink.c', 'ykl1_recover_arp.c', 'services.c', 'services_ex.c'):
                 with self.subTest(unit=unit):
                     subprocess.run(['cc', '-fsyntax-only', '-Werror=implicit-function-declaration',
                                     '-include', str(shim), *flags,

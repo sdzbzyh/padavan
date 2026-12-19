@@ -2575,42 +2575,10 @@ VOID ApCliUpdateMlmeRate(
 	DBGPRINT(RT_DEBUG_TRACE, ("RTMPUpdateMlmeRate ==>   MlmeTransmit = 0x%x  \n" , pAd->CommonCfg.MlmeTransmit.word));
 }
 
-VOID APCli_Init(
-	IN	PRTMP_ADAPTER				pAd,
-	IN	RTMP_OS_NETDEV_OP_HOOK		*pNetDevOps)
+/* Recompute software APCLI address from the hardware base after every full
+ * radio open. Virtual interfaces survive close/open but profile MAC may change. */
+static VOID ApCliRefreshAddress(PRTMP_ADAPTER pAd, PAPCLI_STRUCT pApCliEntry)
 {
-	PNET_DEV	new_dev_p;
-	INT apcli_index;
-	APCLI_STRUCT	*pApCliEntry;
-
-	/* sanity check to avoid redundant virtual interfaces are created */
-	if (pAd->flg_apcli_init != FALSE)
-		return;
-
-	/* init */
-	for(apcli_index = 0; apcli_index < MAX_APCLI_NUM; apcli_index++)
-		pAd->ApCfg.ApCliTab[apcli_index].dev = NULL;
-
-	/* create virtual network interface */
-	for(apcli_index = 0; apcli_index < MAX_APCLI_NUM; apcli_index++)
-	{
-		UINT32 MC_RowID = 0, IoctlIF = 0;
-#ifdef MULTIPLE_CARD_SUPPORT
-		MC_RowID = pAd->MC_RowID;
-#endif /* MULTIPLE_CARD_SUPPORT */
-#ifdef HOSTAPD_SUPPORT
-		IoctlIF = pAd->IoctlIF;
-#endif /* HOSTAPD_SUPPORT */
-		new_dev_p = RtmpOSNetDevCreate(MC_RowID, &IoctlIF, INT_APCLI, apcli_index, sizeof(PRTMP_ADAPTER), INF_APCLI_DEV_NAME);
-#ifdef HOSTAPD_SUPPORT
-		pAd->IoctlIF = IoctlIF;
-#endif /* HOSTAPD_SUPPORT */
-		RTMP_OS_NETDEV_SET_PRIV(new_dev_p, pAd);
-
-		pApCliEntry = &pAd->ApCfg.ApCliTab[apcli_index];
-
-		NdisZeroMemory(&pApCliEntry->ApCliCounter, sizeof(APCLI_COUNTER));
-
 		/* init MAC address of virtual network interface */
 		COPY_MAC_ADDR(pApCliEntry->CurrentAddress, pAd->CurrentAddress);
 
@@ -2660,7 +2628,45 @@ VOID APCli_Init(
 			pApCliEntry->CurrentAddress[ETH_LENGTH_OF_ADDRESS - 1] =
 			(pApCliEntry->CurrentAddress[ETH_LENGTH_OF_ADDRESS - 1] + pAd->ApCfg.BssidNum + MAX_MESH_NUM) & 0xFF;
 		}
+}
 
+VOID APCli_Init(
+	IN	PRTMP_ADAPTER				pAd,
+	IN	RTMP_OS_NETDEV_OP_HOOK		*pNetDevOps)
+{
+	PNET_DEV	new_dev_p;
+	INT apcli_index;
+	APCLI_STRUCT	*pApCliEntry;
+
+	/* sanity check to avoid redundant virtual interfaces are created */
+	if (pAd->flg_apcli_init != FALSE)
+		return;
+
+	/* init */
+	for(apcli_index = 0; apcli_index < MAX_APCLI_NUM; apcli_index++)
+		pAd->ApCfg.ApCliTab[apcli_index].dev = NULL;
+
+	/* create virtual network interface */
+	for(apcli_index = 0; apcli_index < MAX_APCLI_NUM; apcli_index++)
+	{
+		UINT32 MC_RowID = 0, IoctlIF = 0;
+#ifdef MULTIPLE_CARD_SUPPORT
+		MC_RowID = pAd->MC_RowID;
+#endif /* MULTIPLE_CARD_SUPPORT */
+#ifdef HOSTAPD_SUPPORT
+		IoctlIF = pAd->IoctlIF;
+#endif /* HOSTAPD_SUPPORT */
+		new_dev_p = RtmpOSNetDevCreate(MC_RowID, &IoctlIF, INT_APCLI, apcli_index, sizeof(PRTMP_ADAPTER), INF_APCLI_DEV_NAME);
+#ifdef HOSTAPD_SUPPORT
+		pAd->IoctlIF = IoctlIF;
+#endif /* HOSTAPD_SUPPORT */
+		RTMP_OS_NETDEV_SET_PRIV(new_dev_p, pAd);
+
+		pApCliEntry = &pAd->ApCfg.ApCliTab[apcli_index];
+
+		NdisZeroMemory(&pApCliEntry->ApCliCounter, sizeof(APCLI_COUNTER));
+
+		ApCliRefreshAddress(pAd,pApCliEntry);
 		
 		pNetDevOps->priv_flags = INT_APCLI; /* we are virtual interface */
 		pNetDevOps->needProtcted = TRUE;
@@ -2710,6 +2716,9 @@ BOOLEAN ApCli_Open(
 	{
 		if (pAd->ApCfg.ApCliTab[ifIndex].dev == dev_p)
 		{
+            ApCliRefreshAddress(pAd,&pAd->ApCfg.ApCliTab[ifIndex]);
+            RtmpOSNetDevAddrSet(pAd->OpMode,dev_p,
+                pAd->ApCfg.ApCliTab[ifIndex].CurrentAddress,NULL);
 			RTMP_OS_NETDEV_START_QUEUE(dev_p);
 			ApCliIfUp(pAd);
 #ifdef APCLI_WPA_SUPPLICANT_SUPPORT
