@@ -58,20 +58,59 @@
 
 ## 用法（设备侧，经 LAN 管理入口，与上游是否在线无关）
 
+前置：管理 PC 用网线接 YK-L1 的 LAN 口（静态或上游 DHCP 均可，管理地址
+`192.168.6.2`）；若设备未开 SSH，在 Web 界面「系统管理→服务」启用后使用。
+脚本在仓库 `deliverables/yk-l1/yk-l1-diagnose-link.sh`。
+
+**0) 传上设备（PC 端执行一次）**
+
 ```sh
-# 1) 只读盘点（默认，零射频操作）
-sh yk-l1-diagnose-link.sh --read-only
-# 2) 加一次显式扫描（短暂占用空口）
-sh yk-l1-diagnose-link.sh --scan
-# 3) 加受控入网尝试（暂停恢复、提日志级、弹跳客户端、自动恢复现场）
-sh yk-l1-diagnose-link.sh --join
-# 4) 入网仍失败时做身份 A/B（确认/排除 MAC 过滤）
-sh yk-l1-diagnose-link.sh --mac-ab
+scp deliverables/yk-l1/yk-l1-diagnose-link.sh admin@192.168.6.2:/tmp/
 ```
 
-输出末尾给出证据目录（默认 `/tmp/yk-l1-link-diag-<时间>/`，**不含预共享
-密钥**），把整个目录拷回 PC 后可随时用
-`sh yk-l1-diagnose-link.sh --classify <目录>` 重新出结论。
+**1–4) 在设备 SSH 会话里逐级加档（每档都会打印证据目录与 F 结论）**
+
+```sh
+# 1) 只读盘点（默认档，零射频操作）：先看 worker 活着没、配置漂移没、
+#    最近事件。若 F 行已给出 CONFIRMED（如 recovery-disabled、radio-off、
+#    channel-drift），到此为止，不必加档。
+sh /tmp/yk-l1-diagnose-link.sh --read-only
+
+# 2) 目标可见性未知时：加一次显式扫描（短暂占用空口）。
+#    total_bss=0 → rx-deaf；目标缺席 → band-or-hidden（去能连的设备上
+#    核对频段/SSID）；信道或安全串不符 → 直接 CONFIRMED。
+sh /tmp/yk-l1-diagnose-link.sh --scan
+
+# 3) 仍无结论且怀疑入网阶段：受控入网尝试（RAM 级暂停恢复、提驱动日志级、
+#    弹跳 ApCliEnable，≤20 秒，结束自动恢复现场）。
+#    AuthTimeout → silent-auth(NEEDS-AB)；Status≠0 → auth-rejected；
+#    MIC/Replay → psk-mismatch；RSN 失败 → security-mismatch；
+#    LINK UP 但 ARP 不通 → data-path。
+sh /tmp/yk-l1-diagnose-link.sh --join
+
+# 4) 上一步为 silent-auth 时做身份 A/B（确认/排除 MAC 过滤，全程 ≤90 秒）：
+#    换身份后连上 → mac-filter CONFIRMED；仍无声 → NEEDS-EXTERNAL。
+sh /tmp/yk-l1-diagnose-link.sh --mac-ab
+```
+
+**5) 取回证据（PC 端执行）**
+
+```sh
+scp -r admin@192.168.6.2:/tmp/yk-l1-link-diag-* .
+```
+
+证据目录（默认 `/tmp/yk-l1-link-diag-<时间>/`，**不含预共享密钥**）里的
+`config.txt`、`survey.txt`、`joinN.log`、`worker_events.txt` 等随时可在
+任何主机上重新出结论，不依赖设备在线：
+
+```sh
+sh deliverables/yk-l1/yk-l1-diagnose-link.sh --classify yk-l1-link-diag-20261220-120000
+```
+
+**输出格式**：`E1–E6` 为原始证据行（worker/配置/扫描/入网阶段/身份轮换），
+`F<n> <置信度> <规则>: <依据>` 为结论（如 `F2 CONFIRMED channel-drift:
+configured channel 4, target visible on 7`），`L1–L3` 为固定边界声明。
+`INCONCLUSIVE` 行会直接给出下一步（补 `--scan`、重跑 `--join` 等）。
 
 ## 安全边界
 
