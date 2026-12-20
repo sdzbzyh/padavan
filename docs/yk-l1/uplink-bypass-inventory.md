@@ -84,6 +84,9 @@
 
 ## 验收顺序建议
 
+断连且无法复连、其他设备可连时的专项定位见
+`docs/yk-l1/link-failure-diagnosis.md` 与
+`deliverables/yk-l1/yk-l1-diagnose-link.sh`（按证据阶梯分类，含身份 A/B）。
 沿用 `yk-l1-offline-runbook.md` 与 `disconnect-recovery.md` 的验收口径：
 先有线管理入口与关联/网关基线，再分别构造换信道、踢线、存储信道过期三个场景，
 核对 `/tmp/ykl1-recovery.status` 与 `YK-L1 recovery` 日志事件时刻，
