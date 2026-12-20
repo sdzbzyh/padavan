@@ -4,6 +4,7 @@
 static int scenario, enabled, radio_on, changed, linked;
 static int disabled, attempts, channels, enable_calls, failed_channel, querying;
 static unsigned long now;
+static unsigned long first_attempt_at;
 static int target_channel, restarts, probes;
 static int status_writes, log_count, reachable_logs, unreachable_logs;
 int mock_open(const char *s,int f,...) {(void)s;(void)f;return 3;}
@@ -64,8 +65,15 @@ void logmessage(const char *name,const char *fmt,...) {
  }
 }
 unsigned mock_sleep(unsigned seconds) {
- now+=seconds; assert(now<(scenario>=22 ? 4000 : 1000));
- if (scenario>=22) {if (now>=3600) quitting=1;return 0;}
+ now+=seconds; assert(now<(scenario>=22 && scenario<=23 ? 4000 : 1000));
+ if (scenario>=22 && scenario<=23) {if (now>=3600) quitting=1;return 0;}
+ /* Scenario 24: association completes within the boot grace (late join).
+  * Scenario 26: transient 10-second association blip on an otherwise healthy
+  * link. Scenario 27: permanent deauth/MAC kick after a healthy probe. */
+ if (scenario==24 && now>=25) linked=1;
+ if (scenario==26 && now>=60) linked=1;
+ else if (scenario==26 && now>=50) linked=0;
+ if (scenario==27 && now>=65) linked=0;
  if (querying && seconds==1) {
   if (scenario==3) quitting=1;
   if (scenario==4) enabled=0;
@@ -97,6 +105,7 @@ int mock_ioctl(int fd,unsigned long cmd,void *arg) {
   struct yk_scan *q=wrq->u.data.pointer;
   if (q->action==YK_SCAN_START) {
    attempts++;
+   if (!first_attempt_at) first_attempt_at=now;
    if (scenario==8) {q->accepted=0;return 0;}
    if (scenario==9) {wrq->u.data.length=0;return 0;}
    q->accepted=1;q->scanning=1;q->serial=1;querying=1;
@@ -114,9 +123,13 @@ int mock_ioctl(int fd,unsigned long cmd,void *arg) {
  return 0;
 }
 int main(void) {
- for (scenario=0;scenario<=23;scenario++) {
+ for (scenario=0;scenario<=27;scenario++) {
   enabled=(scenario!=13);radio_on=1;changed=disabled=attempts=channels=enable_calls=0;
-  failed_channel=querying=quitting=0;target_channel=restarts=probes=0;status_writes=log_count=reachable_logs=unreachable_logs=0;now=0;linked=(scenario==0 || scenario==16 || scenario==17 || scenario==19 || scenario>=22);
+  failed_channel=querying=quitting=0;target_channel=restarts=probes=0;
+  first_attempt_at=0;
+  status_writes=log_count=reachable_logs=unreachable_logs=0;now=0;
+  linked=(scenario==0 || scenario==16 || scenario==17 || scenario==19 ||
+          scenario==26 || scenario==27 || (scenario>=22 && scenario<=23));
   assert(ykl1_recover_main(0,NULL)==0);
   if (scenario==0) assert(!attempts && !disabled && !channels);
   if (scenario==1) assert(attempts==1 && channels==1 && linked && !disabled);
@@ -133,7 +146,18 @@ int main(void) {
   if (scenario==18) assert(now>=180 && restarts==1);
   if (scenario==19) assert(probes>=2 && !restarts && !attempts);
   if (scenario==21) assert(restarts==1 && attempts==2);
-  if (scenario>=22) {
+  if (scenario==24) assert(!attempts && !restarts && !disabled);
+  /* Stale stored channel: the directed scan must start within the boot grace
+   * (30s + one 5s poll), not after the historical 45-second window. */
+  if (scenario==25) assert(attempts==1 && restarts==1 &&
+                           first_attempt_at && first_attempt_at<=40);
+  /* A transient association blip shorter than the debounce must not scan. */
+  if (scenario==26) assert(!attempts && !restarts);
+  /* Permanent deauth/MAC kick after a good probe: stale positive probe must
+   * expire within one poll, so the scan starts by 65+5+15+... <= 82s. */
+  if (scenario==27) assert(attempts==1 && restarts==1 &&
+                           first_attempt_at>=65 && first_attempt_at<=82);
+  if (scenario>=22 && scenario<=23) {
    assert(!attempts && !restarts && reachable_logs==1 && !unreachable_logs);
    assert(status_writes>=60 && log_count<=4); /* one hour, not 60 syslog entries */
   }

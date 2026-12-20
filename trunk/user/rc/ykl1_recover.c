@@ -20,6 +20,19 @@
 #include "ykl1_recover_arp.h"
 
 #if defined(USE_YKL1_RECOVERY)
+/* Ordinary fixed-channel joins that associate inside this window never trigger
+ * a scan. Once it expires with no association the worker goes straight to the
+ * directed-scan path, so a stale stored channel reconnects without waiting out
+ * the old 45-second grace. Slow-but-successful joins inside the window are
+ * never interrupted; anything slower pays at most one bounded scan+restart
+ * (RAM-only 120s hold, capped backoff) instead of a second full grace. */
+#define YK_BOOT_GRACE_SECS 30
+/* How long a positive gateway probe may outlive a lost association before it
+ * is treated as stale: one poll after association disappears, re-probe within
+ * this bound so a deauth/MAC kick is not masked by the last good answer.
+ * Only a positive result is expired; absent/failed probes are already fresh,
+ * and a still-associating client keeps the ordinary probe grid. */
+#define YK_STALE_PROBE_SECS 5
 static volatile sig_atomic_t quitting;
 static int health_assoc, health_arp = -1;
 static unsigned health_misses;
@@ -147,7 +160,7 @@ int ykl1_recover_main(int argc, char **argv)
  fd = socket(AF_INET, SOCK_DGRAM, 0);
  if (fd < 0) { close(lock); return 1; }
  memset(&active_cfg, 0, sizeof(active_cfg));
- memset(&policy, 0, sizeof(policy)); policy.next = monotime() + 45;
+ memset(&policy, 0, sizeof(policy)); policy.next = monotime() + YK_BOOT_GRACE_SECS;
  next_probe = policy.next;
  if ((unsigned long)nvram_get_int("ykl1_recovery_hold") > policy.next &&
      (unsigned long)nvram_get_int("ykl1_recovery_hold") < monotime()+300)
@@ -162,7 +175,13 @@ int ykl1_recover_main(int argc, char **argv)
   int enabled = settings(&cfg);
   int linked;
   health_assoc = enabled && get_apcli_connected(IFNAME_2G_APCLI);
-  if (!enabled) { health_misses=0; health_arp=-1; reported_gateway=-2; next_probe=monotime()+45; }
+  if (!enabled) { health_misses=0; health_arp=-1; reported_gateway=-2; next_probe=monotime()+YK_BOOT_GRACE_SECS; }
+  /* Expire stale good news promptly: while the association is gone a positive
+   * probe result may not sit out the ordinary grid. Fresh negative results and
+   * an associating client keep the ordinary grid untouched. */
+  if (enabled && !health_assoc && health_arp==1 &&
+      next_probe > monotime()+YK_STALE_PROBE_SECS)
+   next_probe = monotime()+YK_STALE_PROBE_SECS;
   if (enabled && monotime()>=next_probe) {
    health_arp = ykl1_probe_gateway(IFNAME_BR, nvram_safe_get("lan_gateway"));
    next_probe=monotime()+15;

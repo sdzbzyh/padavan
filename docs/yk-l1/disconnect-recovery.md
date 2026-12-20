@@ -231,3 +231,39 @@ success log, no unreachable log, no scan/restart. A separate test executes actua
 status/event functions and reads the refreshed status contents, asserting 100
 heartbeats write current details without a single syslog entry; scanning still
 logs. Existing failure/recovery scenarios remain in the same worker harness.
+
+## Boot grace reduction and stale-probe expiry (follow-up after quiet-status)
+
+The worker previously allowed a fixed 45-second grace before any action and kept
+a positive gateway probe valid for the full 15-second grid after the association
+disappeared. Two bounded changes, both RAM-only and without new NVRAM keys:
+
+1. `YK_BOOT_GRACE_SECS` (30) replaces the two hardcoded 45-second values
+   (initial policy deadline and the re-enable probe warmup). A fixed-channel
+   join that associates within the window never triggers a scan, exactly as
+   before; a link still absent after the window goes straight to the directed
+   scan, so a stale stored channel reconnects ~15-20 seconds earlier overall.
+   Documented stable-mode joins that complete inside the window are never
+   interrupted; a slower join pays at most one bounded scan+restart under the
+   existing 120-second RAM hold and capped backoff.
+2. `YK_STALE_PROBE_SECS` (5): while the association is absent, a positive
+   probe result is re-checked within one poll instead of sitting out the
+   15-second grid, so a deauth/MAC kick is not masked by the last good answer.
+   Negative results and a still-associating client keep the ordinary grid; a
+   transient association blip shorter than the debounce never scans, and a
+   probe that still succeeds proves data actually flows, so a reporting flap
+   cannot restart a healthy link.
+
+Deterministic harness scenarios added in `tests/fixtures/yk-l1-recovery/runtime.c`:
+late join at 25 s must not scan; never-associated must start its first scan by
+40 s; a 10 s association blip must not scan; a permanent kick after a good
+probe must start its scan within 65-82 s. The 40 s and 82 s bounds fail against
+the pre-change worker (45 s / 85 s) and pass with it, so the scenarios are
+discriminating, not decorative. All 50 host tests pass; MIPS build and image
+inspection run in CI; no hardware validation has been performed for these two
+timing changes.
+
+Scope note: this covers the wireless access layer only (channel changes, kicks,
+identity rotation, discovery suppression). No tunnel/protocol-layer blocking
+bypass exists or was requested; see `uplink-bypass-inventory.md` for the full
+restriction-by-restriction inventory and honest status of each mechanism.
