@@ -60,6 +60,28 @@
 - 任何对上游设备的主动探测、规避审计或攻击性行为。
 - 未实机验证即声称可用：镜像 CRC/结构/字符串巡检通过**不等于**运行时行为通过。
 
+## 成品构建与巡检记录（本轮）
+
+- 源码提交：`3aae728a2`（分支 `arena/fbc936fe-padavan`）
+- 构建（含 uplink 注入，`bake_ykl1_uplink=true`）：
+  https://github.com/sdzbzyh/padavan/actions/runs/50576296958 — 成功
+  （工具链全量 25m47s、固件 10m7s；本分支后续构建命中缓存）
+- 独立巡检：https://github.com/sdzbzyh/padavan/actions/runs/50579449485 — 成功
+- 镜像：6,899,151 字节；SHA256
+  `e7baf0a5bbc22c0de39d2115340b40b864b0fa77ca114addc41d05c3d30e1aed`
+- 内核/根文件系统边界：1,152,336；SquashFS bytes_used：5,746,815；
+  load `0x80000000`、entry `0x8029d230`；头/负载 CRC 通过；
+  烧入的上行凭据与管理地址字符串存在；`hardware_tested: false`。
+- 附件（含 `.trx` 与巡检包，**保留 1 天**，含 Wi-Fi 凭据，不得转发）：
+  构建附件 `firmware-youku-yk-l1-bridge`（run 50576296958）、
+  巡检包 `yk-l1-inspected-private-NOT-sysupgrade`（run 50579449485）。
+  本沙箱无法访问 Azure 附件域名，二进制未下载到本地；
+  仓库为公开仓库，凭据镜像与 `bridge-private.h` 一律不入库，
+  以本记录的链接 + SHA256 作为可复核凭据；镜像可由同一提交与输入重新构建复现。
+- 刷写：从 Padavan Web UI 升级并保留设置（设备已运行 Padavan），
+  不使用历史 OpenWrt 迁移包；刷前保留当前可用镜像/配置作回滚。
+  详见 `autoconnect-v2.md` 的升级口径。
+
 ## 验收顺序建议
 
 沿用 `yk-l1-offline-runbook.md` 与 `disconnect-recovery.md` 的验收口径：

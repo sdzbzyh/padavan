@@ -1,0 +1,20 @@
+{
+  "product": "YK-L1",
+  "format": "padavan-uimage",
+  "size": 6899151,
+  "sha256": "e7baf0a5bbc22c0de39d2115340b40b864b0fa77ca114addc41d05c3d30e1aed",
+  "kernel_end": 1152336,
+  "rootfs_bytes_used": 5746815,
+  "load": "0x80000000",
+  "entry": "0x8029d230",
+  "header_crc_valid": true,
+  "payload_crc_valid": true,
+  "hardware_tested": false,
+  "openwrt_sysupgrade_compatible": false,
+  "baked_uplink_present": true,
+  "management_address_present": true,
+  "source_commit": "3aae728a2",
+  "build_run": "50576296958",
+  "inspect_run": "50579449485",
+  "note": "String presence checks do not prove runtime NVRAM or DHCP/IPv6 behavior; boot-grace and stale-probe timing changes are not hardware validated"
+}
